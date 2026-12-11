@@ -1,0 +1,13 @@
+# Private settings and runtime state
+config.txt
+*.nmconnection
+state.json
+random
+scope
+*.bgra
+__pycache__/
+*.pyc
+.source-import/
+dist/
+.DS_Store
+

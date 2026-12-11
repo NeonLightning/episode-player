@@ -1,0 +1,21 @@
+# Episode Player configuration (edit on the FAT boot volume)
+# Leave Wi-Fi blank to keep an existing NetworkManager connection.
+ssid=""
+pass=""
+
+# BCM GPIO numbers; connect each button to ground.
+playpause=19
+next=26
+prev=5
+random=6
+newshow=21
+allshows=20
+reboot=16
+
+# For 4:3 video on a widescreen display:
+# static: animated TV snow
+# #RRGGBB: solid color, for example #202020
+# image path: full-screen background cropped to the two side bars
+# Relative image paths are resolved beside this file.
+sidebars=static
+

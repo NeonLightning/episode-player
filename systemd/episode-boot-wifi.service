@@ -1,0 +1,12 @@
+[Unit]
+Description=Configure boot Wi-Fi from /boot/episode-player/config.txt
+DefaultDependencies=no
+After=local-fs.target boot-firmware.mount
+Before=NetworkManager.service
+RequiresMountsFor=/boot/firmware
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/episode-boot-wifi
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

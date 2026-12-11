@@ -1,0 +1,21 @@
+#!/usr/bin/python3
+import subprocess
+import sys
+
+def main():
+    subprocess.run(["udevadm","settle","--timeout=2"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    result=subprocess.run(["lsblk","-rpn","-o","NAME,TYPE,TRAN,FSTYPE"],capture_output=True,text=True)
+    if result.returncode:
+        print(result.stderr.strip(),file=sys.stderr)
+        return 0
+    for line in result.stdout.splitlines():
+        fields=line.split()
+        if len(fields)<4:
+            continue
+        name,kind,transport,fs_type=fields[:4]
+        if kind in {"disk","part"} and transport=="usb" and fs_type:
+            subprocess.run(["/usr/local/sbin/episode-usb-mount",name],check=False)
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(main())

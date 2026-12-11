@@ -1,0 +1,208 @@
+#!/usr/bin/python3
+import json, random, re, signal, socket, subprocess, sys, time
+from pathlib import Path
+from episode_player_config import load_config
+from episode_player_sidebars import SidebarManager
+
+EPISODES=Path("/home/bartman/episodes")
+RUNTIME=Path("/run/episode-player")
+SOCKET=RUNTIME/"mpv.sock"
+READY_MARKER=RUNTIME/"ready"
+CATALOG=RUNTIME/"catalog.json"
+CONFIG=Path("/home/bartman/.config/episode-player")
+LUA=CONFIG/"playlist.lua"
+INPUT=CONFIG/"input.conf"
+STATE_DIR=Path("/home/bartman/.local/state/episode-player")
+STATE_FILE=STATE_DIR/"state.json"
+MODE_FILE=STATE_DIR/"random"
+SCOPE_FILE=STATE_DIR/"scope"
+EXTENSIONS={".avi",".mkv",".mp4",".m4v",".mov",".webm",".mpg",".mpeg",".ts",".wmv"}
+DEFAULT_BUTTONS={"playpause":19,"next":26,"prev":5,"random":6,"newshow":21,"allshows":20,"reboot":16}
+MESSAGES={"playpause":"toggle-pause","next":"next","prev":"previous","random":"toggle-random","newshow":"newshow","allshows":"allshows","reboot":"reboot"}
+PROCESS=None
+STOPPING=False
+
+def list_files():
+    return sorted(
+        (p.resolve() for p in EPISODES.rglob("*") if p.is_file() and p.suffix.lower() in EXTENSIONS),
+        key=lambda p:(p.name.casefold(),str(p.relative_to(EPISODES)).casefold())
+    )
+
+def write_catalog(files):
+    temp=CATALOG.with_suffix(".tmp")
+    temp.write_text(json.dumps([str(p) for p in files])+"\n")
+    temp.replace(CATALOG)
+
+def read_state():
+    try: return json.loads(STATE_FILE.read_text())
+    except (OSError,ValueError): return {}
+
+def read_mode(state):
+    try: value=MODE_FILE.read_text().strip()
+    except OSError: value=state.get("random_mode",state.get("random",False))
+    if value in ("folder","all","off"): return value
+    return "all" if value in ("1",True) else "off"
+
+def write_mode(mode):
+    STATE_DIR.mkdir(parents=True,exist_ok=True)
+    temp=MODE_FILE.with_suffix(".tmp")
+    temp.write_text(mode+"\n")
+    temp.replace(MODE_FILE)
+
+def read_scope(state):
+    try: return SCOPE_FILE.read_text().strip() or "all"
+    except OSError: return state.get("scope","all")
+
+def request(command):
+    try:
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+            client.settimeout(1.0)
+            client.connect(str(SOCKET))
+            client.sendall((json.dumps({"command":command,"request_id":1})+"\n").encode())
+            data=bytearray()
+            while b"\n" not in data and len(data)<65536:
+                chunk=client.recv(4096)
+                if not chunk: break
+                data.extend(chunk)
+            response=json.loads(bytes(data).split(b"\n",1)[0])
+            if response.get("error")=="success": return response.get("data")
+    except (OSError,ValueError,TimeoutError): pass
+    return None
+
+def save_state():
+    path=request(["get_property","path"])
+    position=request(["get_property","time-pos"])
+    paused=request(["get_property","pause"])
+    if not path or not isinstance(position,(int,float)): return
+    STATE_DIR.mkdir(parents=True,exist_ok=True)
+    old=read_state()
+    mode=read_mode(old)
+    temp=STATE_FILE.with_suffix(".tmp")
+    temp.write_text(json.dumps({"file":path,"position":max(0.0,float(position)),"random":mode!="off","random_mode":mode,"paused":bool(paused),"scope":read_scope(old)},separators=(",",":"))+"\n")
+    temp.replace(STATE_FILE)
+
+def send(message): request(["script-message",message])
+
+def stop_handler(_signum,_frame):
+    global STOPPING
+    if STOPPING: return
+    STOPPING=True
+    save_state()
+    request(["quit"])
+
+def button_map():
+    values=load_config()
+    used=set()
+    valid={}
+    for action,default in DEFAULT_BUTTONS.items():
+        raw=values.get(action,str(default))
+        try: pin=int(raw)
+        except ValueError: pin=-1
+        if pin not in range(4,28) or pin in used:
+            print(f"Ignoring invalid or duplicate GPIO pin for {action}",file=sys.stderr)
+            continue
+        used.add(pin)
+        valid[action]=pin
+    return valid
+
+def folder_of(path):
+    try: parent=Path(path).parent.relative_to(EPISODES)
+    except (ValueError,TypeError): return "/"
+    return "/"+str(parent) if str(parent)!="." else "/"
+
+def subset(files,scope):
+    if scope in ("all","/"): return files
+    prefix=str(EPISODES)+scope+"/"
+    return [p for p in files if str(p).startswith(prefix)]
+
+def random_first(files,mode,scope,previous):
+    if mode=="all":
+        groups={}
+        for p in files: groups.setdefault(str(p.parent),[]).append(p)
+        group=random.choice(list(groups.values()))
+        choices=[p for p in group if str(p)!=previous] or group
+        return random.choice(choices)
+    folder=scope if scope not in ("all","/") else folder_of(previous)
+    choices=subset(files,folder) or files
+    alternatives=[p for p in choices if str(p)!=previous]
+    return random.choice(alternatives or choices)
+
+def main():
+    global PROCESS
+    files=list_files()
+    if not files:
+        print(f"No video files found under {EPISODES}",file=sys.stderr)
+        return 1
+    STATE_DIR.mkdir(parents=True,exist_ok=True)
+    write_catalog(files)
+    saved=read_state()
+    mode=read_mode(saved)
+    write_mode(mode)
+    scope=read_scope(saved)
+    selected=subset(files,scope)
+    if not selected: scope="all"; selected=files
+    SCOPE_FILE.write_text(scope+"\n")
+    if mode=="off":
+        playlist=selected
+        start_index=next((i for i,p in enumerate(selected) if str(p)==saved.get("file")),0)
+    else:
+        playlist=[random_first(files,mode,scope,saved.get("file"))]
+        start_index=0
+    buttons=[]
+    sidebars=None
+    try:
+        from gpiozero import Button
+        for action,pin in button_map().items():
+            button=Button(pin,pull_up=True,bounce_time=.15)
+            button.when_pressed=lambda message=MESSAGES[action]:send(message)
+            buttons.append(button)
+    except Exception as exc:
+        print(f"GPIO buttons unavailable; keyboard controls remain active: {exc}",file=sys.stderr)
+        for button in buttons: button.close()
+        buttons=[]
+    sidebars=None
+    try:
+        SOCKET.unlink(missing_ok=True)
+        args=["/usr/bin/mpv","--no-config","--fullscreen","--no-osc",
+              "--loop-playlist=inf","--hwdec=no","--pause=yes","--vo=gpu","--gpu-context=drm",
+              "--no-input-default-bindings","--no-input-builtin-bindings",
+              "--osd-level=1","--no-osd-bar","--osd-on-seek=no","--osd-playing-msg=","--osd-align-x=center",
+              "--input-terminal=yes",f"--playlist-start={start_index}",
+              f"--input-ipc-server={SOCKET}",f"--script={LUA}",f"--input-conf={INPUT}",
+              "--",*map(str,playlist)]
+        print(f"Playing {len(playlist)} videos from {EPISODES}; scope={scope}; random={mode}",flush=True)
+        PROCESS=subprocess.Popen(args)
+        sidebars=SidebarManager(SOCKET,RUNTIME,load_config)
+        READY_MARKER.write_text("ready\n")
+        signal.signal(signal.SIGTERM,stop_handler)
+        signal.signal(signal.SIGINT,stop_handler)
+        next_save=time.monotonic()
+        next_scan=time.monotonic()+5
+        while PROCESS.poll() is None:
+            now=time.monotonic()
+            if sidebars: sidebars.tick(now)
+            if now>=next_save:
+                save_state()
+                next_save=now+5
+            if now>=next_scan:
+                try:
+                    fresh=list_files()
+                    if fresh!=files:
+                        files=fresh
+                        write_catalog(files)
+                        send("catalog-updated")
+                        print(f"Episode catalog updated: {len(files)} videos",flush=True)
+                except OSError as exc:
+                    print(f"Episode scan deferred: {exc}",file=sys.stderr)
+                next_scan=now+5
+            time.sleep(.25)
+        save_state()
+        return PROCESS.returncode
+    finally:
+        if sidebars: sidebars.close()
+        for button in buttons: button.close()
+        SOCKET.unlink(missing_ok=True)
+        READY_MARKER.unlink(missing_ok=True)
+
+if __name__=="__main__": raise SystemExit(main())
+

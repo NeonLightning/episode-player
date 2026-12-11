@@ -1,0 +1,31 @@
+#!/usr/bin/python3
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+BASE=Path("/home/bartman/episodes/usb")
+
+def main():
+    if len(sys.argv)!=2:
+        return 0
+    raw=sys.argv[1]
+    name=raw.removeprefix("/dev/")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+",name):
+        return 0
+    device=Path("/dev")/name
+    result=subprocess.run(["findmnt","-rn","-S",str(device),"-o","TARGET"],capture_output=True,text=True)
+    for line in result.stdout.splitlines():
+        target=Path(line.strip())
+        try:
+            target.relative_to(BASE)
+        except ValueError:
+            continue
+        subprocess.run(["umount","--lazy",str(target)],check=False)
+        try: target.rmdir()
+        except OSError: pass
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(main())

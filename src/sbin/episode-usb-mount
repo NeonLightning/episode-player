@@ -1,0 +1,69 @@
+#!/usr/bin/python3
+import fcntl
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+BASE=Path("/home/bartman/episodes/usb")
+LOCKDIR=Path("/run/lock")
+
+def props(device):
+    result=subprocess.run(["udevadm","info","--query=property","--name",str(device)],capture_output=True,text=True)
+    if result.returncode:
+        return {}
+    out={}
+    for line in result.stdout.splitlines():
+        if "=" in line:
+            key,value=line.split("=",1)
+            out[key]=value
+    return out
+
+def main():
+    if len(sys.argv)!=2:
+        return 2
+    raw=sys.argv[1]
+    name=raw.removeprefix("/dev/")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+",name):
+        return 0
+    device=Path("/dev")/name
+    if not device.exists():
+        return 0
+    info=props(device)
+    if info.get("ID_BUS")!="usb" or info.get("ID_FS_USAGE")!="filesystem":
+        return 0
+    fs_uuid=info.get("ID_FS_UUID","")
+    identifier=fs_uuid if re.fullmatch(r"[A-Za-z0-9._-]+",fs_uuid or "") else "dev-"+name
+    fs_type=info.get("ID_FS_TYPE","")
+    if not fs_type:
+        return 0
+    label=info.get("ID_FS_LABEL","USB")
+    slug=re.sub(r"[^A-Za-z0-9._-]+","_",label).strip("._-")[:40] or "USB"
+    target=BASE/f"{slug}-{identifier[:8]}"
+    BASE.mkdir(parents=True,exist_ok=True)
+    lock_path=LOCKDIR/f"episode-usb-{identifier}-{name}.lock"
+    with lock_path.open("w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if subprocess.run(["mountpoint","-q",str(target)]).returncode==0:
+            current=subprocess.run(["findmnt","-rn","--target",str(target),"-o","SOURCE"],capture_output=True,text=True).stdout.strip()
+            if os.path.realpath(current)==os.path.realpath(device):
+                return 0
+            target=BASE/f"{slug}-{identifier[:8]}-{name}"
+        target.mkdir(parents=True,exist_ok=True)
+        if subprocess.run(["findmnt","-rn","-S",str(device)],capture_output=True,text=True).stdout.strip():
+            return 0
+        mount_type="ntfs3" if fs_type=="ntfs" else fs_type
+        options=["ro","nosuid","nodev","noexec"]
+        if fs_type in {"vfat","exfat","ntfs","ntfs3"}:
+            options.extend(["uid=1000","gid=1000","fmask=0133","dmask=0022"])
+        result=subprocess.run(["mount","-t",mount_type,"-o",",".join(options),str(device),str(target)],capture_output=True,text=True)
+        if result.returncode:
+            message=(result.stderr or result.stdout).strip()
+            print(f"Could not mount USB volume {device}: {message}",file=sys.stderr)
+            return 1
+        print(f"Mounted USB volume at {target}")
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(main())

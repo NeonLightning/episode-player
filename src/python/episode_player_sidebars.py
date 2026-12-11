@@ -1,0 +1,129 @@
+"""Draw 4:3 pillarbox decorations through a persistent mpv overlay client."""
+import json
+import os
+import re
+import socket
+import time
+from pathlib import Path
+from PIL import Image, ImageOps
+
+class SidebarManager:
+    def __init__(self,socket_path,runtime,load_config):
+        self.socket_path=str(socket_path)
+        self.runtime=Path(runtime)
+        self.load_config=load_config
+        self.client=None
+        self.buffer=b""
+        self.request_id=0
+        self.signature=None
+        self.next_check=0.0
+        self.last_error=None
+        self.paths=(self.runtime/"sidebar-left.bgra",self.runtime/"sidebar-right.bgra")
+
+    def _request(self,command):
+        if self.client is None:
+            self.client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+            self.client.settimeout(1.5)
+            self.client.connect(self.socket_path)
+        self.request_id+=1
+        rid=self.request_id
+        self.client.sendall((json.dumps({"command":command,"request_id":rid})+"\n").encode())
+        while True:
+            while b"\n" not in self.buffer:
+                data=self.client.recv(65536)
+                if not data: raise OSError("mpv overlay connection closed")
+                self.buffer+=data
+            line,self.buffer=self.buffer.split(b"\n",1)
+            response=json.loads(line)
+            if response.get("request_id")!=rid: continue
+            if response.get("error")!="success":
+                raise RuntimeError(f"mpv overlay command failed: {response.get('error')}")
+            return response.get("data")
+
+    def _disconnect(self):
+        if self.client is not None:
+            self.client.close()
+            self.client=None
+        self.signature=None
+        self.buffer=b""
+
+    def _remove(self):
+        if self.signature is None: return
+        for overlay_id in (60,61):
+            self._request(["overlay-remove",overlay_id])
+        self.signature=None
+
+    def _spec(self):
+        value=self.load_config().get("sidebars","#000000").strip()
+        if value.lower()=="static": return ("static",None)
+        if re.fullmatch(r"#[0-9a-fA-F]{6}",value):
+            return ("color",value.upper())
+        if value:
+            path=Path(value).expanduser()
+            if not path.is_absolute():
+                path=Path("/boot/episode-player")/path
+            return ("image",path)
+        return ("color","#000000")
+
+    def _render(self,kind,value,width,height,left_width,right_width):
+        if kind=="image":
+            with Image.open(value) as source:
+                background=ImageOps.fit(source.convert("RGBA"),(width,height),method=Image.Resampling.LANCZOS)
+            left=background.crop((0,0,left_width,height))
+            right=background.crop((width-right_width,0,width,height))
+            return left.tobytes("raw","BGRA"),right.tobytes("raw","BGRA")
+        if kind=="color":
+            red,green,blue=(int(value[i:i+2],16) for i in (1,3,5))
+            pixel=bytes((blue,green,red,255))
+            return pixel*(left_width*height),pixel*(right_width*height)
+        def snow(bar_width):
+            gray=Image.frombytes("L",(bar_width,height),os.urandom(bar_width*height))
+            return gray.convert("RGBA").tobytes("raw","BGRA")
+        return snow(left_width),snow(right_width)
+
+    def tick(self,now):
+        if now<self.next_check: return
+        try:
+            kind,value=self._spec()
+            self.next_check=now+(0.33 if kind=="static" else 1.0)
+            video=self._request(["get_property","video-params"])
+            display=self._request(["get_property","osd-dimensions"])
+            if not isinstance(video,dict) or not isinstance(display,dict):
+                self._remove()
+                return
+            width=int(display.get("w",0))
+            height=int(display.get("h",0))
+            left_width=int(display.get("ml",0))
+            right_width=int(display.get("mr",0))
+            video_aspect=float(video.get("aspect",0))
+            if (width<1 or height<1 or width/height<1.5
+                    or abs(video_aspect-4/3)>0.07 or left_width<1 or right_width<1):
+                self._remove()
+                return
+            stamp=None
+            if kind=="image":
+                stamp=value.stat().st_mtime_ns
+            signature=(kind,str(value),stamp,width,height,left_width,right_width)
+            if kind!="static" and signature==self.signature: return
+            left,right=self._render(kind,value,width,height,left_width,right_width)
+            for path,data in zip(self.paths,(left,right)):
+                path.write_bytes(data)
+            self._request(["overlay-add",60,0,0,str(self.paths[0]),0,"bgra",left_width,height,left_width*4])
+            self._request(["overlay-add",61,width-right_width,0,str(self.paths[1]),0,"bgra",right_width,height,right_width*4])
+            self.signature=signature
+            self.last_error=None
+        except (OSError,ValueError,RuntimeError,OverflowError) as exc:
+            message=f"Sidebar overlay unavailable: {type(exc).__name__}: {exc}"
+            if message!=self.last_error:
+                print(message,flush=True)
+                self.last_error=message
+            self._disconnect()
+            self.next_check=now+2.0
+
+    def close(self):
+        try: self._remove()
+        except (OSError,RuntimeError): pass
+        self._disconnect()
+        for path in self.paths:
+            path.unlink(missing_ok=True)
+

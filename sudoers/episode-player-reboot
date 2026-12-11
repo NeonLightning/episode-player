@@ -1,0 +1,1 @@
+bartman ALL=(root) NOPASSWD: /usr/bin/systemctl reboot

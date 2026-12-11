@@ -1,0 +1,271 @@
+local utils=require "mp.utils"
+local root="/home/bartman/episodes"
+local state_path="/home/bartman/.local/state/episode-player/state.json"
+local mode_path="/home/bartman/.local/state/episode-player/random"
+local scope_path="/home/bartman/.local/state/episode-player/scope"
+local catalog_path="/run/episode-player/catalog.json"
+local function read_file(path)
+    local f=io.open(path,"r")
+    if not f then return nil end
+    local value=f:read("*a"); f:close()
+    return value
+end
+local function write_file(path,value)
+    local f=io.open(path,"w")
+    if f then f:write(value); f:close() end
+end
+local function read_catalog()
+    return utils.parse_json(read_file(catalog_path) or "[]") or {}
+end
+local catalog=read_catalog()
+local saved=utils.parse_json(read_file(state_path) or "{}") or {}
+local mode=(read_file(mode_path) or "off"):match("^%s*(.-)%s*$")
+if mode=="1" then mode="all" elseif mode=="0" then mode="off" end
+if mode~="folder" and mode~="all" then mode="off" end
+local scope=(read_file(scope_path) or "all"):gsub("%s+$","")
+if scope=="" then scope="all" end
+local first_file=true
+local manual_label=nil
+local pending_notice=nil
+local pending_restore=nil
+math.randomseed(os.time())
+local function title(path)
+    local name=(path or ""):match("([^/]+)$") or "No episode"
+    return name:gsub("%.[^%.]+$","")
+end
+local function folder_of(path)
+    if not path or path:sub(1,#root+1)~=root.."/" then return "/" end
+    local parent=path:sub(#root+2):match("^(.*)/[^/]+$")
+    return parent and "/"..parent or "/"
+end
+local function file_sort(a,b)
+    local aa=a:match("([^/]+)$") or a
+    local bb=b:match("([^/]+)$") or b
+    if aa:lower()==bb:lower() then return a:lower()<b:lower() end
+    return aa:lower()<bb:lower()
+end
+local function folders()
+    local found={["/"]=true}
+    for _,path in ipairs(catalog) do
+        local parent=path:sub(#root+2):match("^(.*)/[^/]+$")
+        while parent and parent~="" do
+            found["/"..parent]=true
+            parent=parent:match("^(.*)/[^/]+$")
+        end
+    end
+    local result={}
+    for folder in pairs(found) do table.insert(result,folder) end
+    table.sort(result,function(a,b) return a:lower()<b:lower() end)
+    return result
+end
+local function subset(folder)
+    if folder=="all" or folder=="/" then return catalog end
+    local files={}
+    local prefix=root..folder.."/"
+    for _,path in ipairs(catalog) do
+        if path:sub(1,#prefix)==prefix then table.insert(files,path) end
+    end
+    return files
+end
+local function active_folder()
+    if scope~="all" and scope~="/" then return scope end
+    return folder_of(mp.get_property("path") or saved.file)
+end
+local function random_file(previous)
+    if #catalog==0 then return nil end
+    if mode=="all" then
+        local groups={}
+        local names={}
+        for _,path in ipairs(catalog) do
+            local parent=path:match("^(.*)/[^/]+$") or root
+            if not groups[parent] then groups[parent]={}; table.insert(names,parent) end
+            table.insert(groups[parent],path)
+        end
+        local group=groups[names[math.random(#names)]]
+        local choices={}
+        for _,path in ipairs(group) do if path~=previous then table.insert(choices,path) end end
+        if #choices==0 then
+            for _,path in ipairs(catalog) do if path~=previous then table.insert(choices,path) end end
+        end
+        if #choices==0 then choices=group end
+        return choices[math.random(#choices)]
+    end
+    local files=subset(active_folder())
+    if #files==0 then files=catalog end
+    local choices={}
+    for _,path in ipairs(files) do if path~=previous then table.insert(choices,path) end end
+    if #choices==0 then choices=files end
+    return choices[math.random(#choices)]
+end
+local function append_random_future()
+    if mode=="off" then return end
+    local playlist=mp.get_property_native("playlist") or {}
+    local pos=mp.get_property_number("playlist-pos",0)
+    if pos>=#playlist-1 then
+        local previous=playlist[#playlist] and playlist[#playlist].filename or mp.get_property("path")
+        local next_file=random_file(previous)
+        if next_file then mp.commandv("loadfile",next_file,"append") end
+    end
+end
+local function sync_ordered()
+    local desired={}
+    for _,path in ipairs(subset(scope)) do table.insert(desired,path) end
+    if #desired==0 and scope~="all" then
+        scope="all"; write_file(scope_path,"all\n")
+        for _,path in ipairs(catalog) do table.insert(desired,path) end
+    end
+    table.sort(desired,file_sort)
+    local wanted={}
+    for _,path in ipairs(desired) do wanted[path]=true end
+    local current=mp.get_property("path")
+    local playlist=mp.get_property_native("playlist") or {}
+    local seen={}
+    for i=#playlist,1,-1 do
+        local path=playlist[i].filename
+        if path~=current and (not wanted[path] or seen[path]) then
+            mp.commandv("playlist-remove",i-1)
+        else
+            seen[path]=true
+        end
+    end
+    playlist=mp.get_property_native("playlist") or {}
+    seen={}
+    for _,item in ipairs(playlist) do seen[item.filename]=true end
+    for _,path in ipairs(desired) do
+        if not seen[path] then mp.commandv("loadfile",path,"append"); seen[path]=true end
+    end
+    playlist=mp.get_property_native("playlist") or {}
+    for target,path in ipairs(desired) do
+        for index,item in ipairs(playlist) do
+            if item.filename==path then
+                if index~=target then
+                    mp.commandv("playlist-move",index-1,target-1)
+                    table.remove(playlist,index)
+                    table.insert(playlist,target,item)
+                end
+                break
+            end
+        end
+    end
+end
+local function rebuild(folder,preferred)
+    local files={}
+    for _,path in ipairs(subset(folder)) do table.insert(files,path) end
+    if #files==0 then mp.osd_message("No videos in "..folder,4); return false end
+    scope=folder
+    write_file(scope_path,scope.."\n")
+    if preferred then
+        local allowed=false
+        for _,path in ipairs(files) do if path==preferred then allowed=true; break end end
+        if not allowed then preferred=nil end
+    end
+    if preferred then
+        pending_restore={path=preferred,position=mp.get_property_number("time-pos",0),paused=mp.get_property_native("pause")}
+    else
+        pending_restore=nil
+    end
+    if mode~="off" then
+        local first=preferred or random_file(mp.get_property("path"))
+        mp.commandv("loadfile",first,"replace")
+        local next_file=random_file(first)
+        if next_file then mp.commandv("loadfile",next_file,"append") end
+    else
+        table.sort(files,file_sort)
+        mp.commandv("loadfile",files[1],"replace")
+        for i=2,#files do mp.commandv("loadfile",files[i],"append") end
+        if preferred then
+            for i,path in ipairs(files) do
+                if path==preferred then mp.set_property_number("playlist-pos",i-1); break end
+            end
+        end
+    end
+    return true
+end
+mp.register_event("file-loaded",function()
+    local current=mp.get_property("path")
+    if first_file then
+        first_file=false
+        if mode=="off" and saved.file==current and type(saved.position)=="number" then
+            mp.commandv("seek",saved.position,"absolute","exact")
+        end
+        mp.set_property_native("pause",saved.paused==true)
+    elseif pending_restore and current==pending_restore.path then
+        mp.commandv("seek",pending_restore.position,"absolute","exact")
+        mp.set_property_native("pause",pending_restore.paused)
+        pending_restore=nil
+    end
+    if manual_label then
+        mp.osd_message(manual_label..": "..title(current),5)
+        manual_label=nil
+    elseif pending_notice then
+        mp.osd_message(pending_notice,5)
+        pending_notice=nil
+    end
+    append_random_future()
+end)
+local function toggle_random()
+    if mode=="off" then mode="folder"
+    elseif mode=="folder" then mode="all"
+    else mode="off" end
+    write_file(mode_path,mode.."\n")
+    mp.commandv("playlist-clear")
+    if mode=="off" then sync_ordered()
+    else append_random_future() end
+    local label=mode=="off" and "Random: off" or (mode=="all" and "Random: all shows" or "Random: folder "..active_folder())
+    pending_notice=nil
+    mp.osd_message(label,5)
+end
+local function newshow()
+    catalog=read_catalog()
+    local available=folders()
+    local current_index=0
+    for i,folder in ipairs(available) do if folder==scope then current_index=i; break end end
+    if scope=="all" then current_index=1 end
+    local next_index=current_index%#available+1
+    local next_scope=available[next_index]
+    if mode=="all" then mode="folder"; write_file(mode_path,"folder\n") end
+    manual_label="Show "..next_scope
+    if rebuild(next_scope) then mp.osd_message("Show: "..next_scope,5) else manual_label=nil end
+end
+local function allshows()
+    catalog=read_catalog()
+    if mode=="folder" then mode="all"; write_file(mode_path,"all\n") end
+    manual_label="All shows"
+    if rebuild("all") then mp.osd_message("All shows"..(mode=="off" and "" or " (random)"),5) else manual_label=nil end
+end
+local function manual_skip(command,label)
+    append_random_future()
+    manual_label=label
+    mp.osd_message(label.." episode...",2)
+    mp.commandv(command,"force")
+end
+mp.register_script_message("toggle-random",toggle_random)
+mp.register_script_message("next",function() manual_skip("playlist-next","Next") end)
+mp.register_script_message("previous",function() manual_skip("playlist-prev","Previous") end)
+mp.register_script_message("toggle-pause",function()
+    mp.commandv("cycle","pause")
+    mp.osd_message(mp.get_property_native("pause") and "Paused" or "Playing",4)
+end)
+mp.register_script_message("newshow",newshow)
+mp.register_script_message("allshows",allshows)
+mp.register_script_message("catalog-updated",function()
+    catalog=read_catalog()
+    if mode=="off" then sync_ordered()
+    else
+        local playlist=mp.get_property_native("playlist") or {}
+        local current=mp.get_property("path")
+        local available={}
+        for _,path in ipairs(catalog) do available[path]=true end
+        for i=#playlist,1,-1 do
+            if playlist[i].filename~=current and not available[playlist[i].filename] then
+                mp.commandv("playlist-remove",i-1)
+            end
+        end
+        append_random_future()
+    end
+end)
+mp.register_script_message("reboot",function()
+    mp.osd_message("Rebooting",2)
+    mp.commandv("run","sudo","-n","/usr/bin/systemctl","reboot")
+end)
+

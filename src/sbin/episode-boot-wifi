@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from episode_player_config import load_config
+PROFILE=Path("/etc/NetworkManager/system-connections/episode-player-boot-wifi.nmconnection")
+UUID="1b10e8c4-30a2-55a3-9b07-2cd506df4ba9"
+
+def parse():
+    values=load_config()
+    ssid=values.get("ssid","")
+    password=values.get("pass","")
+    if not ssid or ssid.lower()=="ssidname" or password.lower()=="password":
+        return None
+    if len(ssid.encode("utf-8"))>32:
+        return None
+    if not (8<=len(password)<=63 or (len(password)==64 and re.fullmatch(r"[0-9a-fA-F]{64}",password))):
+        return None
+    return ssid,password
+
+def keyfile(value):
+    value=value.replace("\\","\\\\")
+    if value.startswith(" "):
+        value="\\s"+value[1:]
+    if value.endswith(" "):
+        value=value[:-1]+"\\s"
+    return value
+
+def main():
+    credentials=parse()
+    if credentials is None:
+        try:
+            PROFILE.unlink()
+        except FileNotFoundError:
+            pass
+        print("No valid /boot/episode-player/config.txt credentials; retaining the existing NetworkManager profile.")
+        return 0
+    ssid,password=credentials
+    body=(
+        "[connection]\n"
+        "id=episode-player-boot-wifi\n"
+        f"uuid={UUID}\n"
+        "type=wifi\n"
+        "autoconnect=true\n"
+        "autoconnect-priority=100\n"
+        "interface-name=wlan0\n\n"
+        "[wifi]\n"
+        "mode=infrastructure\n"
+        f"ssid={keyfile(ssid)}\n\n"
+        "[wifi-security]\n"
+        "key-mgmt=wpa-psk\n"
+        f"psk={keyfile(password)}\n\n"
+        "[ipv4]\nmethod=auto\n\n"
+        "[ipv6]\nmethod=auto\n"
+    )
+    PROFILE.parent.mkdir(parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix=".episode-player-wifi-",dir=PROFILE.parent)
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            out.write(body)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name,PROFILE)
+        os.chown(PROFILE,0,0)
+        os.chmod(PROFILE,0o600)
+    finally:
+        try: os.unlink(name)
+        except FileNotFoundError: pass
+    print("Installed the boot Wi-Fi profile for NetworkManager.")
+    return 0
+
+if __name__=="__main__":
+    raise SystemExit(main())
