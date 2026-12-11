@@ -195,7 +195,7 @@ def main():
                 except OSError as exc:
                     print(f"Episode scan deferred: {exc}",file=sys.stderr)
                 next_scan=now+5
-            time.sleep(.01)
+            time.sleep(.03)
         save_state()
         return PROCESS.returncode
     finally:

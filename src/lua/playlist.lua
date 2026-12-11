@@ -269,16 +269,13 @@ local function browser_open_picker()
     display_message("",1)
     browser_write()
 end
-local function browser_play()
+local function browser_play(which)
     if not browser_open then return false end
     local folder=browser_folders[browser_folder_index] or "/"
     local preferred=nil
-    if browser_focus=="files" then
+    if which=="file" then
         preferred=browser_files[browser_file_index]
-        if not preferred then
-            browser_move(1)
-            return true
-        end
+        if not preferred then return true end
     end
     browser_open=false
     browser_write()
@@ -291,6 +288,38 @@ local function browser_play()
         manual_label=nil
     end
     return true
+end
+local function browser_right()
+    if not browser_open then return false end
+    if browser_focus=="folders" then browser_switch_focus()
+    else browser_play("file") end
+    return true
+end
+local function browser_left()
+    if not browser_open then return false end
+    if browser_focus=="files" then browser_switch_focus()
+    else browser_play("folder") end
+    return true
+end
+local function show_hotkeys()
+    local config=read_file("/boot/episode-player/config.txt") or ""
+    local defaults={random="6",next="26",prev="5",playpause="19",newshow="21",allshows="20",folderpicker="16"}
+    local function pin(action)
+        local value=config:match("^"..action.."=(%d+)") or config:match("\n"..action.."=(%d+)")
+        return value or defaults[action]
+    end
+    local lines={
+        "EPISODE PLAYER HOTKEYS",
+        "UP / BCM "..pin("random").."   Random mode",
+        "RIGHT / BCM "..pin("next").."   Next video",
+        "LEFT / BCM "..pin("prev").."   Previous video",
+        "DOWN / BCM "..pin("playpause").."   Pause / play",
+        "N / BCM "..pin("newshow").."   Next show folder",
+        "A / BCM "..pin("allshows").."   All / current-folder scope",
+        "ESC / BCM "..pin("folderpicker").."   Folder browser",
+        "?   Show this list",
+    }
+    display_message(table.concat(lines,"\n"),12)
 end
 mp.register_event("file-loaded",function()
     local current=mp.get_property("path")
@@ -328,7 +357,7 @@ local function toggle_random()
     display_message(label,5)
 end
 local function newshow()
-    if browser_play() then return end
+    if browser_open then browser_close() end
     catalog=read_catalog()
     local available=folders()
     local current_index=0
@@ -341,7 +370,7 @@ local function newshow()
     if rebuild(next_scope) then display_message("Show: "..next_scope,5) else manual_label=nil end
 end
 local function allshows()
-    if browser_switch_focus() then return end
+    if browser_open then browser_close() end
     catalog=read_catalog()
     local current=mp.get_property("path")
     local target=scope=="all" and folder_of(current) or "all"
@@ -367,7 +396,7 @@ local function allshows()
 end
 local function manual_skip(command,label)
     if browser_open then
-        browser_switch_focus()
+        if command=="playlist-next" then browser_right() else browser_left() end
         return
     end
     append_random_future()
@@ -386,10 +415,7 @@ end)
 mp.register_script_message("newshow",newshow)
 mp.register_script_message("allshows",allshows)
 mp.register_script_message("folder-picker",browser_open_picker)
-mp.register_script_message("browser-enter",function()
-    if browser_open then browser_play() end
-end)
-mp.register_script_message("browser-focus",browser_switch_focus)
+mp.register_script_message("hotkey-help",show_hotkeys)
 mp.register_script_message("catalog-updated",function()
     catalog=read_catalog()
     if browser_open then

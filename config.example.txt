@@ -15,7 +15,9 @@ allshows=20
 folderpicker=16
 
 # Browser: Escape / folderpicker button opens the fullscreen two-pane folder and file list.
-# Up/Down browse; Left/Right or A switch panes; Enter, N, or KEY1 plays; Escape closes.
+# Up/Down browse. In folders, Left plays the folder and Right opens its files.
+# In files, Right plays the selected video and Left returns to folders.
+# Press ? during playback for the keyboard and GPIO hotkey list.
 # For 4:3 video on a widescreen display:
 # static: animated TV snow, refreshed at 15 frames per second with a darker gray distribution
 # #RRGGBB: solid color, for example #202020

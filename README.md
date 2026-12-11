@@ -8,7 +8,7 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 - Updates the library every five seconds as files and folders change.
 - Remembers episode, position, pause state, random mode, and selected folder.
 - Cycles random mode through off, random within a folder, and random across all folders. The all-shows control toggles between all folders and the current episode folder (including subfolders), keeping the current episode and position. Random mode stays enabled and adapts between folder and all-folder random.
-- Draws animated static (refreshed at 15 frames per second with more dark-gray pixels), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
+- Draws animated static (15 fps while playing, frozen while paused, with more dark-gray pixels), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
 - Opens a full-screen, two-pane folder and file browser with its hotkeys listed on screen. Pick a folder to play its subtree or pick a video to start from that file.
 - Reads Wi-Fi credentials and GPIO assignments from one config on the Windows-readable boot partition.
 
@@ -49,8 +49,9 @@ Set `ssid="..."` and `pass="..."` for Wi-Fi setup at boot. Empty fields leave ex
 | Next show folder | N | 21 |
 | All shows | A | 20 |
 | Open or close the folder browser | Escape | 16 |
+| Show hotkey list | ? | — |
 
-The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons are active low and use internal pull-ups. Escape or KEY3 opens the browser. Folders appear on the left and their direct video files on the right. Up/Down browse the active pane; Left/Right or A switch panes; Enter, N, or KEY1 plays the selected folder or file; Escape or KEY3 closes the browser. The browser displays these hotkeys while open. Set BCM numbers in the config and restart `episode-player.service` after changing GPIO assignments.
+The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons are active low and use internal pull-ups. Escape or KEY3 opens the browser. Folders appear on the left and their direct video files on the right. Up/Down browse the active pane. In the folder pane, Right opens its files and Left starts folder playback; in the file pane, Left returns to folders and Right starts the selected video. This contextual arrow guide appears in the browser footer. Escape or KEY3 closes the browser. Press ? during playback for the on-screen keyboard and GPIO hotkey list. Set BCM numbers in the config and restart `episode-player.service` after changing GPIO assignments.
 
 ## Services and files
 

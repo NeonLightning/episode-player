@@ -1,4 +1,4 @@
-"""Draw 4:3 pillarbox decorations through a persistent mpv overlay client."""
+"""Draw 4:3 pillarbox decorations and the full-screen browser through persistent mpv overlays."""
 import json
 import os
 import re
@@ -226,22 +226,12 @@ class SidebarManager:
         draw_rows(files,file_index,file_start,right,focus=="files","file")
         footer=(margin,footer_top,width-margin,height-margin)
         draw.rounded_rectangle(footer,radius=14,fill=(14,22,35,255),outline=border,width=2)
-        draw.text((margin+int(20*scale),footer_top+int(12*scale)),"HOTKEYS",font=self._browser_font(max(17,int(18*scale)),True),fill=(88,228,206,255))
-        hotkeys=[
-            "UP / DOWN   Move in active list",
-            "LEFT / RIGHT / TAB / A   Switch pane",
-            "ENTER or N / KEY1   Play selected folder or file",
-            "ESC / KEY3   Close browser",
-        ]
-        col_width=(width-2*margin-int(45*scale))//2
-        x1=margin+int(20*scale)
-        x2=x1+col_width
-        y1=footer_top+int(45*scale)
-        line_gap=int(29*scale)
-        draw.text((x1,y1),hotkeys[0],font=small_font,fill=(210,220,233,255))
-        draw.text((x2,y1),hotkeys[1],font=small_font,fill=(210,220,233,255))
-        draw.text((x1,y1+line_gap),hotkeys[2],font=small_font,fill=(210,220,233,255))
-        draw.text((x2,y1+line_gap),hotkeys[3],font=small_font,fill=(210,220,233,255))
+        draw.text((margin+int(20*scale),footer_top+int(20*scale)),"BROWSER CONTROLS",font=self._browser_font(max(17,int(18*scale)),True),fill=(88,228,206,255))
+        hint=("UP/DOWN browse folders   RIGHT open files   LEFT play folder   ESC close"
+              if focus=="folders" else
+              "UP/DOWN browse files   LEFT folders   RIGHT play video   ESC close")
+        hint=self._fit_text(draw,hint,small_font,width-2*margin-int(40*scale))
+        draw.text((margin+int(20*scale),footer_top+int(58*scale)),hint,font=small_font,fill=(210,220,233,255))
         self.browser_image.write_bytes(canvas.tobytes("raw","BGRA"))
         self._request(["overlay-add",63,0,0,str(self.browser_image),0,"bgra",width,height,width*4])
         self.browser_overlay=True
@@ -285,11 +275,12 @@ class SidebarManager:
                     self._sync_message(width,height)
                     self._sync_browser(width,height)
                 self.next_message_check=now+0.1
-            if now<self.next_check: return
+            if self.browser_overlay or now<self.next_check: return
             kind,value=self._spec()
-            self.next_check=now+((1.0/15.0) if kind=="static" else 1.0)
             video=self._request(["get_property","video-params"])
             display=self._request(["get_property","osd-dimensions"])
+            paused=self._request(["get_property","pause"]) is True if kind=="static" else False
+            self.next_check=now+((1.0/15.0) if kind=="static" and not paused else 1.0)
             if not isinstance(video,dict) or not isinstance(display,dict):
                 self._remove()
                 return
@@ -318,7 +309,7 @@ class SidebarManager:
             if kind=="image":
                 stamp=value.stat().st_mtime_ns
             signature=(kind,str(value),stamp,width,height,left_width,right_width)
-            if kind!="static" and signature==self.signature: return
+            if signature==self.signature and (kind!="static" or paused): return
             left,right=self._render(kind,value,width,height,left_width,right_width)
             for path,data in zip(self.paths,(left,right)):
                 path.write_bytes(data)
