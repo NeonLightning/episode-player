@@ -7,7 +7,7 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 - Plays video files under the selected Linux user's `~/episodes` directory and mounted USB drives.
 - Updates the library every five seconds as files and folders change.
 - Remembers episode, position, pause state, random mode, and selected folder.
-- Cycles random mode through off, random within a folder, and random across all folders.
+- Cycles random mode through off, random within a folder, and random across all folders. Switching to all shows keeps the current episode and position; random folder becomes random all.
 - Draws animated static (refreshed at 15 frames per second with more dark-gray pixels), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
 - Reads Wi-Fi credentials and GPIO assignments from one config on the Windows-readable boot partition.
 
@@ -33,7 +33,7 @@ The `sidebars` setting supports:
 - `#RRGGBB` for a solid color.
 - An image path. A relative path resolves beside the config. The image fills the screen behind the video; its two side sections appear in the bars.
 
-This applies when media reports a 4:3 aspect ratio and the display is widescreen. Other aspect ratios are left alone.
+This applies when media reports a 4:3 aspect ratio and the display is wider. Bar widths are calculated from both aspect ratios. Widescreen and other aspect ratios have no overlay.
 
 Set `ssid="..."` and `pass="..."` for Wi-Fi setup at boot. Empty fields leave existing NetworkManager profiles available. Keep credentials out of Git.
 

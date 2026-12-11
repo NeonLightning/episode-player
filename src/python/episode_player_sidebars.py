@@ -95,11 +95,23 @@ class SidebarManager:
                 return
             width=int(display.get("w",0))
             height=int(display.get("h",0))
-            left_width=int(display.get("ml",0))
-            right_width=int(display.get("mr",0))
+            display_aspect=float(display.get("aspect",width/height if height else 0))
             video_aspect=float(video.get("aspect",0))
-            if (width<1 or height<1 or width/height<1.5
-                    or abs(video_aspect-4/3)>0.07 or left_width<1 or right_width<1):
+            if video_aspect<=0:
+                video_width=float(video.get("dw",video.get("w",0)))
+                video_height=float(video.get("dh",video.get("h",0)))
+                pixel_aspect=float(video.get("par",1))
+                if video_height>0:
+                    video_aspect=video_width*pixel_aspect/video_height
+            if (width<1 or height<1 or display_aspect<1.5
+                    or video_aspect<1.20 or video_aspect>1.48
+                    or display_aspect<=video_aspect):
+                self._remove()
+                return
+            content_width=int(round(height*video_aspect))
+            left_width=(width-content_width)//2
+            right_width=width-content_width-left_width
+            if left_width<1 or right_width<1:
                 self._remove()
                 return
             stamp=None

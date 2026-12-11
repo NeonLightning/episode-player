@@ -230,9 +230,22 @@ local function newshow()
 end
 local function allshows()
     catalog=read_catalog()
-    if mode=="folder" then mode="all"; write_file(mode_path,"all\n") end
-    manual_label="All shows"
-    if rebuild("all") then mp.osd_message("All shows"..(mode=="off" and "" or " (random)"),5) else manual_label=nil end
+    local current=mp.get_property("path")
+    scope="all"
+    write_file(scope_path,"all\n")
+    if mode=="folder" then
+        mode="all"
+        write_file(mode_path,"all\n")
+    end
+    if mode=="off" then
+        sync_ordered()
+    else
+        mp.commandv("playlist-clear")
+        append_random_future()
+    end
+    local label="All shows: "..title(current)
+    if mode~="off" then label=label.." (random)" end
+    mp.osd_message(label,5)
 end
 local function manual_skip(command,label)
     append_random_future()
