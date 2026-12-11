@@ -8,7 +8,7 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 - Updates the library every five seconds as files and folders change.
 - Remembers episode, position, pause state, random mode, and selected folder.
 - Cycles random mode through off, random within a folder, and random across all folders.
-- Draws animated static (refreshed about three times per second), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
+- Draws animated static (refreshed at 15 frames per second with more dark-gray pixels), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
 - Reads Wi-Fi credentials and GPIO assignments from one config on the Windows-readable boot partition.
 
 ## Install
@@ -29,7 +29,7 @@ The installer copies `config.example.txt` only if no user config exists. Edit th
 
 The `sidebars` setting supports:
 
-- `static` for animated TV snow, refreshed about three times per second.
+- `static` for animated TV snow, refreshed at 15 frames per second with more dark-gray pixels.
 - `#RRGGBB` for a solid color.
 - An image path. A relative path resolves beside the config. The image fills the screen behind the video; its two side sections appear in the bars.
 

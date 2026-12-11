@@ -15,7 +15,7 @@ allshows=20
 reboot=16
 
 # For 4:3 video on a widescreen display:
-# static: animated TV snow, refreshed about three times per second
+# static: animated TV snow, refreshed at 15 frames per second with a darker gray distribution
 # #RRGGBB: solid color, for example #202020
 # image path: full-screen background cropped to the two side bars
 # Relative image paths are resolved beside this file.

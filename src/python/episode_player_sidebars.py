@@ -78,6 +78,8 @@ class SidebarManager:
             return pixel*(left_width*height),pixel*(right_width*height)
         def snow(bar_width):
             gray=Image.frombytes("L",(bar_width,height),os.urandom(bar_width*height))
+            # Square the samples: half of the pixels land below gray 64.
+            gray=gray.point(lambda value:(value*value)//255)
             return gray.convert("RGBA").tobytes("raw","BGRA")
         return snow(left_width),snow(right_width)
 
@@ -85,7 +87,7 @@ class SidebarManager:
         if now<self.next_check: return
         try:
             kind,value=self._spec()
-            self.next_check=now+(0.33 if kind=="static" else 1.0)
+            self.next_check=now+((1.0/15.0) if kind=="static" else 1.0)
             video=self._request(["get_property","video-params"])
             display=self._request(["get_property","osd-dimensions"])
             if not isinstance(video,dict) or not isinstance(display,dict):
