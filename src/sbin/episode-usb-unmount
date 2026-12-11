@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-BASE=Path("/home/bartman/episodes/usb")
+BASE=Path(os.environ.get("EPISODE_PLAYER_HOME","/home"))/"episodes/usb"
 
 def main():
     if len(sys.argv)!=2:

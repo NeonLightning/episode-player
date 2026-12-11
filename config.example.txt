@@ -1,4 +1,6 @@
-# Episode Player configuration (edit on the FAT boot volume)
+# Episode Player configuration
+# Linux file path: /boot/episode-player/config.txt
+# Windows: <boot volume>\episode-player\config.txt
 # Leave Wi-Fi blank to keep an existing NetworkManager connection.
 ssid=""
 pass=""
@@ -13,7 +15,7 @@ allshows=20
 reboot=16
 
 # For 4:3 video on a widescreen display:
-# static: animated TV snow
+# static: animated TV snow, refreshed about three times per second
 # #RRGGBB: solid color, for example #202020
 # image path: full-screen background cropped to the two side bars
 # Relative image paths are resolved beside this file.

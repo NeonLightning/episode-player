@@ -3,6 +3,7 @@ Description=Mount connected USB filesystems for episodes
 After=local-fs.target systemd-udev-trigger.service
 Before=episode-player.service
 [Service]
+EnvironmentFile=/etc/default/episode-player
 Type=oneshot
 ExecStart=/usr/local/sbin/episode-usb-mount-all
 RemainAfterExit=yes

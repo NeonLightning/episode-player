@@ -3,6 +3,7 @@ Description=Mount USB episode volume %I
 BindsTo=dev-%i.device
 After=dev-%i.device
 [Service]
+EnvironmentFile=/etc/default/episode-player
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/episode-usb-mount %I

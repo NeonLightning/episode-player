@@ -1,18 +1,19 @@
 #!/usr/bin/python3
-import json, random, re, signal, socket, subprocess, sys, time
+import json, os, random, re, signal, socket, subprocess, sys, time
 from pathlib import Path
 from episode_player_config import load_config
 from episode_player_sidebars import SidebarManager
 
-EPISODES=Path("/home/bartman/episodes")
+PLAYER_HOME=Path(os.environ.get("EPISODE_PLAYER_HOME",str(Path.home())))
+EPISODES=PLAYER_HOME/"episodes"
 RUNTIME=Path("/run/episode-player")
 SOCKET=RUNTIME/"mpv.sock"
 READY_MARKER=RUNTIME/"ready"
 CATALOG=RUNTIME/"catalog.json"
-CONFIG=Path("/home/bartman/.config/episode-player")
+CONFIG=PLAYER_HOME/".config/episode-player"
 LUA=CONFIG/"playlist.lua"
 INPUT=CONFIG/"input.conf"
-STATE_DIR=Path("/home/bartman/.local/state/episode-player")
+STATE_DIR=PLAYER_HOME/".local/state/episode-player"
 STATE_FILE=STATE_DIR/"state.json"
 MODE_FILE=STATE_DIR/"random"
 SCOPE_FILE=STATE_DIR/"scope"
@@ -160,7 +161,6 @@ def main():
         print(f"GPIO buttons unavailable; keyboard controls remain active: {exc}",file=sys.stderr)
         for button in buttons: button.close()
         buttons=[]
-    sidebars=None
     try:
         SOCKET.unlink(missing_ok=True)
         args=["/usr/bin/mpv","--no-config","--fullscreen","--no-osc",

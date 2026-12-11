@@ -5,10 +5,11 @@ Wants=episode-usb-mount-all.service
 Conflicts=getty@tty1.service
 [Service]
 Type=simple
-User=bartman
-Group=bartman
-SupplementaryGroups=video render input gpio audio
-WorkingDirectory=/home/bartman
+User=@PLAYER_USER@
+Group=@PLAYER_GROUP@
+SupplementaryGroups=video render input gpio audio episode-player
+WorkingDirectory=@PLAYER_HOME@
+EnvironmentFile=/etc/default/episode-player
 RuntimeDirectory=episode-player
 RuntimeDirectoryMode=0700
 ExecStart=/usr/local/bin/episode-player
