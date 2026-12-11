@@ -109,14 +109,10 @@ install -m 644 "$REPO_DIR/systemd/episode-boot-wifi.service" /etc/systemd/system
 install -m 644 "$REPO_DIR/systemd/episode-usb-mount-all.service" /etc/systemd/system/episode-usb-mount-all.service
 install -m 644 "$REPO_DIR/systemd/episode-usb-mount@.service" /etc/systemd/system/episode-usb-mount@.service
 install -m 644 "$REPO_DIR/udev/99-episode-usb.rules" /etc/udev/rules.d/99-episode-usb.rules
-if ! getent group episode-player >/dev/null; then
-    groupadd --system episode-player
-fi
-usermod -aG video,render,input,gpio,audio,episode-player "$PLAYER_USER"
+usermod -aG video,render,input,gpio,audio "$PLAYER_USER"
 printf 'EPISODE_PLAYER_HOME=%s\n' "$PLAYER_HOME" > /etc/default/episode-player
 chmod 644 /etc/default/episode-player
-install -m 440 "$REPO_DIR/sudoers/episode-player-reboot" /etc/sudoers.d/episode-player-reboot
-visudo -cf /etc/sudoers.d/episode-player-reboot
+rm -f /etc/sudoers.d/episode-player-reboot
 
 udevadm control --reload
 systemctl daemon-reload

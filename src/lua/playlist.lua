@@ -38,6 +38,8 @@ local first_file=true
 local manual_label=nil
 local pending_notice=nil
 local pending_restore=nil
+local picker_items=nil
+local picker_index=1
 math.randomseed(os.time())
 local function title(path)
     local name=(path or ""):match("([^/]+)$") or "No episode"
@@ -78,7 +80,7 @@ local function subset(folder)
     return files
 end
 local function active_folder()
-    if scope~="all" and scope~="/" then return scope end
+    if scope~="all" then return scope end
     return folder_of(mp.get_property("path") or saved.file)
 end
 local function random_file(previous)
@@ -191,6 +193,46 @@ local function rebuild(folder,preferred)
     end
     return true
 end
+local function picker_display()
+    if not picker_items or #picker_items==0 then return end
+    display_message("Choose folder  "..picker_index.."/"..#picker_items.."\n"..picker_items[picker_index].."\nUp/Down: browse   Right: play   Left: cancel",600)
+end
+local function picker_close()
+    picker_items=nil
+    display_message("Folder selection cancelled",3)
+end
+local function picker_move(delta)
+    if not picker_items or #picker_items==0 then return false end
+    picker_index=((picker_index-1+delta)%#picker_items)+1
+    picker_display()
+    return true
+end
+local function folder_picker()
+    if picker_items then picker_close(); return end
+    catalog=read_catalog()
+    picker_items=folders()
+    if #picker_items==0 then picker_items=nil; display_message("No episode folders found",4); return end
+    local target=scope
+    if target=="all" then target=folder_of(mp.get_property("path")) end
+    picker_index=1
+    for i,folder in ipairs(picker_items) do
+        if folder==target then picker_index=i; break end
+    end
+    picker_display()
+end
+local function picker_select()
+    if not picker_items then return false end
+    local target=picker_items[picker_index]
+    picker_items=nil
+    if mode=="all" then mode="folder"; write_file(mode_path,"folder\n") end
+    manual_label="Folder "..target
+    if rebuild(target) then
+        display_message("Playing folder: "..target,5)
+    else
+        manual_label=nil
+    end
+    return true
+end
 mp.register_event("file-loaded",function()
     local current=mp.get_property("path")
     if first_file then
@@ -214,6 +256,7 @@ mp.register_event("file-loaded",function()
     append_random_future()
 end)
 local function toggle_random()
+    if picker_move(-1) then return end
     if mode=="off" then mode="folder"
     elseif mode=="folder" then mode="all"
     else mode="off" end
@@ -226,6 +269,7 @@ local function toggle_random()
     display_message(label,5)
 end
 local function newshow()
+    if picker_select() then return end
     catalog=read_catalog()
     local available=folders()
     local current_index=0
@@ -238,6 +282,7 @@ local function newshow()
     if rebuild(next_scope) then display_message("Show: "..next_scope,5) else manual_label=nil end
 end
 local function allshows()
+    if picker_items then picker_close(); return end
     catalog=read_catalog()
     local current=mp.get_property("path")
     local target=scope=="all" and folder_of(current) or "all"
@@ -262,6 +307,10 @@ local function allshows()
     display_message(label,5)
 end
 local function manual_skip(command,label)
+    if picker_items then
+        if command=="playlist-next" then picker_select() else picker_close() end
+        return
+    end
     append_random_future()
     manual_label=label
     display_message(label.." episode...",2)
@@ -271,11 +320,13 @@ mp.register_script_message("toggle-random",toggle_random)
 mp.register_script_message("next",function() manual_skip("playlist-next","Next") end)
 mp.register_script_message("previous",function() manual_skip("playlist-prev","Previous") end)
 mp.register_script_message("toggle-pause",function()
+    if picker_move(1) then return end
     mp.commandv("cycle","pause")
     display_message(mp.get_property_native("pause") and "Paused" or "Playing",4)
 end)
 mp.register_script_message("newshow",newshow)
 mp.register_script_message("allshows",allshows)
+mp.register_script_message("folder-picker",folder_picker)
 mp.register_script_message("catalog-updated",function()
     catalog=read_catalog()
     if mode=="off" then sync_ordered()
@@ -291,9 +342,5 @@ mp.register_script_message("catalog-updated",function()
         end
         append_random_future()
     end
-end)
-mp.register_script_message("reboot",function()
-    display_message("Rebooting",2)
-    mp.commandv("run","sudo","-n","/usr/bin/systemctl","reboot")
 end)
 

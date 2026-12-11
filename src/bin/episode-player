@@ -18,8 +18,8 @@ STATE_FILE=STATE_DIR/"state.json"
 MODE_FILE=STATE_DIR/"random"
 SCOPE_FILE=STATE_DIR/"scope"
 EXTENSIONS={".avi",".mkv",".mp4",".m4v",".mov",".webm",".mpg",".mpeg",".ts",".wmv"}
-DEFAULT_BUTTONS={"playpause":19,"next":26,"prev":5,"random":6,"newshow":21,"allshows":20,"reboot":16}
-MESSAGES={"playpause":"toggle-pause","next":"next","prev":"previous","random":"toggle-random","newshow":"newshow","allshows":"allshows","reboot":"reboot"}
+DEFAULT_BUTTONS={"playpause":19,"next":26,"prev":5,"random":6,"newshow":21,"allshows":20,"folderpicker":16}
+MESSAGES={"playpause":"toggle-pause","next":"next","prev":"previous","random":"toggle-random","newshow":"newshow","allshows":"allshows","folderpicker":"folder-picker"}
 PROCESS=None
 STOPPING=False
 

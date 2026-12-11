@@ -12,8 +12,9 @@ prev=5
 random=6
 newshow=21
 allshows=20
-reboot=16
+folderpicker=16
 
+# Folder picker: Escape / folderpicker button opens the menu. Up/Down browse, Right selects, Left cancels.
 # For 4:3 video on a widescreen display:
 # static: animated TV snow, refreshed at 15 frames per second with a darker gray distribution
 # #RRGGBB: solid color, for example #202020

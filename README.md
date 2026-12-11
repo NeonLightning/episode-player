@@ -19,7 +19,7 @@ The installer works with any existing Linux account that has a home directory. W
 sudo env PLAYER_USER=yourusername ./install.sh
 ```
 
-The installer creates the episode folder and user configuration directories, adds that account to the required device groups, and creates a group for the narrowly scoped reboot permission. It installs mpv, gpiozero, lgpio, Pillow, and NetworkManager support from apt.
+The installer creates the episode folder and user configuration directories, adds that account to the required device groups, and installs mpv, gpiozero, lgpio, Pillow, and NetworkManager support from apt.
 
 ## Configuration
 
@@ -47,9 +47,9 @@ Set `ssid="..."` and `pass="..."` for Wi-Fi setup at boot. Empty fields leave ex
 | Cycle random mode | Up | 6 |
 | Next show folder | N | 21 |
 | All shows | A | 20 |
-| Reboot | Escape | 16 |
+| Choose playback folder | Escape | 16 |
 
-The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons are active low and use internal pull-ups. Set BCM numbers in the config and restart `episode-player.service` after changing GPIO assignments.
+The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons are active low and use internal pull-ups. Escape or KEY3 opens the folder picker. Use Up/Down to browse, Right to play that folder and its subfolders, and Left to cancel. Set BCM numbers in the config and restart `episode-player.service` after changing GPIO assignments.
 
 ## Services and files
 
@@ -58,7 +58,6 @@ The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons 
 - `episode-usb-mount@.service`: mounts USB filesystems read-only under `~/episodes/usb`.
 - `episode-usb-mount-all.service`: scans USB devices before player startup.
 - `99-episode-usb.rules`: starts a mount unit when a USB filesystem appears.
-- `episode-player-reboot`: permits members of the `episode-player` group to run only `systemctl reboot` without a password.
 
 The optional `rpi/80-zram-only.conf` is packaged as a reference and is not installed automatically.
 

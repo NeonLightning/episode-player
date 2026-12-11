@@ -55,7 +55,7 @@ class SidebarManager:
         self.buffer=b""
 
     def _remove(self):
-        if self.signature is None: return
+        # Overlay state can outlive an IPC connection, so always clear both IDs.
         for overlay_id in (60,61):
             self._request(["overlay-remove",overlay_id])
         self.signature=None
