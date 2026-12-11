@@ -14,7 +14,8 @@ newshow=21
 allshows=20
 folderpicker=16
 
-# Folder picker: Escape / folderpicker button opens the menu. Up/Down browse, Right selects, Left cancels.
+# Browser: Escape / folderpicker button opens the fullscreen two-pane folder and file list.
+# Up/Down browse; Left/Right or A switch panes; Enter, N, or KEY1 plays; Escape closes.
 # For 4:3 video on a widescreen display:
 # static: animated TV snow, refreshed at 15 frames per second with a darker gray distribution
 # #RRGGBB: solid color, for example #202020

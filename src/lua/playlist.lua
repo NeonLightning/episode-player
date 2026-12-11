@@ -6,6 +6,7 @@ local mode_path=home.."/.local/state/episode-player/random"
 local scope_path=home.."/.local/state/episode-player/scope"
 local catalog_path="/run/episode-player/catalog.json"
 local message_path="/run/episode-player/sidebar-message.json"
+local browser_path="/run/episode-player/browser.json"
 local function read_file(path)
     local f=io.open(path,"r")
     if not f then return nil end
@@ -38,8 +39,12 @@ local first_file=true
 local manual_label=nil
 local pending_notice=nil
 local pending_restore=nil
-local picker_items=nil
-local picker_index=1
+local browser_open=false
+local browser_folders={}
+local browser_folder_index=1
+local browser_files={}
+local browser_file_index=1
+local browser_focus="folders"
 math.randomseed(os.time())
 local function title(path)
     local name=(path or ""):match("([^/]+)$") or "No episode"
@@ -160,7 +165,7 @@ local function sync_ordered()
         end
     end
 end
-local function rebuild(folder,preferred)
+local function rebuild(folder,preferred,preferred_position)
     local files={}
     for _,path in ipairs(subset(folder)) do table.insert(files,path) end
     if #files==0 then display_message("No videos in "..folder,4); return false end
@@ -172,7 +177,7 @@ local function rebuild(folder,preferred)
         if not allowed then preferred=nil end
     end
     if preferred then
-        pending_restore={path=preferred,position=mp.get_property_number("time-pos",0),paused=mp.get_property_native("pause")}
+        pending_restore={path=preferred,position=preferred_position~=nil and preferred_position or mp.get_property_number("time-pos",0),paused=mp.get_property_native("pause")}
     else
         pending_restore=nil
     end
@@ -193,41 +198,95 @@ local function rebuild(folder,preferred)
     end
     return true
 end
-local function picker_display()
-    if not picker_items or #picker_items==0 then return end
-    display_message("Choose folder  "..picker_index.."/"..#picker_items.."\n"..picker_items[picker_index].."\nUp/Down: browse   Right: play   Left: cancel",600)
+local function browser_write()
+    local folder=browser_folders[browser_folder_index] or "/"
+    local payload={
+        open=browser_open,
+        folders=browser_folders,
+        folder_index=browser_folder_index,
+        files=browser_files,
+        file_index=browser_file_index,
+        focus=browser_focus,
+        folder=folder,
+    }
+    local tmp=browser_path..".tmp"
+    local f=io.open(tmp,"w")
+    if not f then return end
+    f:write(utils.format_json(payload))
+    f:close()
+    os.rename(tmp,browser_path)
 end
-local function picker_close()
-    picker_items=nil
-    display_message("Folder selection cancelled",3)
+local function browser_refresh_files()
+    local folder=browser_folders[browser_folder_index] or "/"
+    browser_files={}
+    for _,path in ipairs(catalog) do
+        if folder_of(path)==folder then table.insert(browser_files,path) end
+    end
+    table.sort(browser_files,file_sort)
+    if #browser_files==0 then browser_file_index=1
+    else browser_file_index=math.max(1,math.min(browser_file_index,#browser_files)) end
 end
-local function picker_move(delta)
-    if not picker_items or #picker_items==0 then return false end
-    picker_index=((picker_index-1+delta)%#picker_items)+1
-    picker_display()
+local function browser_close()
+    browser_open=false
+    browser_write()
+    display_message("",1)
+end
+local function browser_move(delta)
+    if not browser_open then return false end
+    if browser_focus=="folders" then
+        if #browser_folders>0 then
+            browser_folder_index=((browser_folder_index-1+delta)%#browser_folders)+1
+            browser_file_index=1
+            browser_refresh_files()
+        end
+    elseif #browser_files>0 then
+        browser_file_index=((browser_file_index-1+delta)%#browser_files)+1
+    end
+    browser_write()
     return true
 end
-local function folder_picker()
-    if picker_items then picker_close(); return end
-    catalog=read_catalog()
-    picker_items=folders()
-    if #picker_items==0 then picker_items=nil; display_message("No episode folders found",4); return end
-    local target=scope
-    if target=="all" then target=folder_of(mp.get_property("path")) end
-    picker_index=1
-    for i,folder in ipairs(picker_items) do
-        if folder==target then picker_index=i; break end
-    end
-    picker_display()
+local function browser_switch_focus()
+    if not browser_open then return false end
+    browser_focus=browser_focus=="folders" and "files" or "folders"
+    browser_write()
+    return true
 end
-local function picker_select()
-    if not picker_items then return false end
-    local target=picker_items[picker_index]
-    picker_items=nil
+local function browser_open_picker()
+    if browser_open then browser_close(); return end
+    catalog=read_catalog()
+    browser_folders=folders()
+    if #browser_folders==0 then display_message("No episode folders found",4); return end
+    local current=mp.get_property("path")
+    local target=(scope=="all" or scope=="/") and folder_of(current) or scope
+    browser_folder_index=1
+    for i,folder in ipairs(browser_folders) do
+        if folder==target then browser_folder_index=i; break end
+    end
+    browser_file_index=1
+    browser_focus="folders"
+    browser_open=true
+    browser_refresh_files()
+    display_message("",1)
+    browser_write()
+end
+local function browser_play()
+    if not browser_open then return false end
+    local folder=browser_folders[browser_folder_index] or "/"
+    local preferred=nil
+    if browser_focus=="files" then
+        preferred=browser_files[browser_file_index]
+        if not preferred then
+            browser_move(1)
+            return true
+        end
+    end
+    browser_open=false
+    browser_write()
     if mode=="all" then mode="folder"; write_file(mode_path,"folder\n") end
-    manual_label="Folder "..target
-    if rebuild(target) then
-        display_message("Playing folder: "..target,5)
+    if preferred then manual_label="File "..title(preferred)
+    else manual_label="Folder "..folder end
+    if rebuild(folder,preferred,preferred and 0 or nil) then
+        display_message(preferred and ("Playing: "..title(preferred)) or ("Playing folder: "..folder),5)
     else
         manual_label=nil
     end
@@ -256,7 +315,7 @@ mp.register_event("file-loaded",function()
     append_random_future()
 end)
 local function toggle_random()
-    if picker_move(-1) then return end
+    if browser_move(-1) then return end
     if mode=="off" then mode="folder"
     elseif mode=="folder" then mode="all"
     else mode="off" end
@@ -269,7 +328,7 @@ local function toggle_random()
     display_message(label,5)
 end
 local function newshow()
-    if picker_select() then return end
+    if browser_play() then return end
     catalog=read_catalog()
     local available=folders()
     local current_index=0
@@ -282,7 +341,7 @@ local function newshow()
     if rebuild(next_scope) then display_message("Show: "..next_scope,5) else manual_label=nil end
 end
 local function allshows()
-    if picker_items then picker_close(); return end
+    if browser_switch_focus() then return end
     catalog=read_catalog()
     local current=mp.get_property("path")
     local target=scope=="all" and folder_of(current) or "all"
@@ -307,8 +366,8 @@ local function allshows()
     display_message(label,5)
 end
 local function manual_skip(command,label)
-    if picker_items then
-        if command=="playlist-next" then picker_select() else picker_close() end
+    if browser_open then
+        browser_switch_focus()
         return
     end
     append_random_future()
@@ -320,15 +379,29 @@ mp.register_script_message("toggle-random",toggle_random)
 mp.register_script_message("next",function() manual_skip("playlist-next","Next") end)
 mp.register_script_message("previous",function() manual_skip("playlist-prev","Previous") end)
 mp.register_script_message("toggle-pause",function()
-    if picker_move(1) then return end
+    if browser_move(1) then return end
     mp.commandv("cycle","pause")
     display_message(mp.get_property_native("pause") and "Paused" or "Playing",4)
 end)
 mp.register_script_message("newshow",newshow)
 mp.register_script_message("allshows",allshows)
-mp.register_script_message("folder-picker",folder_picker)
+mp.register_script_message("folder-picker",browser_open_picker)
+mp.register_script_message("browser-enter",function()
+    if browser_open then browser_play() end
+end)
+mp.register_script_message("browser-focus",browser_switch_focus)
 mp.register_script_message("catalog-updated",function()
     catalog=read_catalog()
+    if browser_open then
+        local selected=browser_folders[browser_folder_index]
+        browser_folders=folders()
+        browser_folder_index=1
+        for i,folder in ipairs(browser_folders) do
+            if folder==selected then browser_folder_index=i; break end
+        end
+        browser_refresh_files()
+        browser_write()
+    end
     if mode=="off" then sync_ordered()
     else
         local playlist=mp.get_property_native("playlist") or {}

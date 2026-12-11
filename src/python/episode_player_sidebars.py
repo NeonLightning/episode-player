@@ -25,6 +25,10 @@ class SidebarManager:
         self.message_above_bars=False
         self.bars_added=False
         self.message_image=self.runtime/"sidebar-message.bgra"
+        self.browser_path=self.runtime/"browser.json"
+        self.browser_signature=None
+        self.browser_overlay=False
+        self.browser_image=self.runtime/"browser.bgra"
         self.paths=(self.runtime/"sidebar-left.bgra",self.runtime/"sidebar-right.bgra")
 
     def _request(self,command):
@@ -52,6 +56,7 @@ class SidebarManager:
             self.client.close()
             self.client=None
         self.signature=None
+        self.browser_signature=None
         self.buffer=b""
 
     def _remove(self):
@@ -113,6 +118,134 @@ class SidebarManager:
         self.message_overlay=True
         self.message_above_bars=self.bars_added
 
+    def _browser_font(self,size,bold=False):
+        candidates=(
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        )
+        for candidate in candidates:
+            try:
+                return ImageFont.truetype(candidate,size)
+            except OSError:
+                pass
+        return ImageFont.load_default(size=size)
+
+    @staticmethod
+    def _fit_text(draw,text,font,max_width):
+        text=str(text)
+        if draw.textbbox((0,0),text,font=font)[2]<=max_width:
+            return text
+        suffix="..."
+        while text and draw.textbbox((0,0),text+suffix,font=font)[2]>max_width:
+            text=text[:-1]
+        return text+suffix
+
+    def _sync_browser(self,width,height):
+        try:
+            payload=json.loads(self.browser_path.read_text(encoding="utf-8"))
+        except (OSError,ValueError,TypeError):
+            payload={}
+        if not payload.get("open") or width<1 or height<1:
+            if self.browser_overlay:
+                self._request(["overlay-remove",63])
+                self.browser_overlay=False
+            self.browser_signature=None
+            return
+        signature=(json.dumps(payload,sort_keys=True,separators=(",",":")),width,height)
+        if signature==self.browser_signature:
+            return
+        self.browser_signature=signature
+        folders=payload.get("folders") or ["/"]
+        files=payload.get("files") or []
+        folder_index=max(0,min(int(payload.get("folder_index",1))-1,len(folders)-1))
+        file_index=max(0,min(int(payload.get("file_index",1))-1,max(0,len(files)-1)))
+        folder=str(payload.get("folder",folders[folder_index]))
+        focus=str(payload.get("focus","folders"))
+        scale=max(0.8,min(width/1360,height/768))
+        margin=max(18,int(30*scale))
+        header_font=self._browser_font(max(24,int(31*scale)),True)
+        section_font=self._browser_font(max(20,int(23*scale)),True)
+        row_font=self._browser_font(max(18,int(21*scale)))
+        small_font=self._browser_font(max(16,int(17*scale)))
+        canvas=Image.new("RGBA",(width,height),(8,13,23,255))
+        draw=ImageDraw.Draw(canvas)
+        draw.rectangle((0,0,width,max(6,int(7*scale))),fill=(40,210,190,255))
+        draw.text((margin,int(22*scale)),"EPISODE PLAYER",font=header_font,fill=(246,249,255,255))
+        draw.text((margin,int(65*scale)),"FOLDER AND FILE BROWSER",font=small_font,fill=(139,158,182,255))
+        badge="BROWSING"
+        badge_box=draw.textbbox((0,0),badge,font=small_font)
+        draw.rounded_rectangle((width-margin-(badge_box[2]+26),int(28*scale),width-margin,int(62*scale)),radius=10,fill=(18,50,58,255))
+        draw.text((width-margin-badge_box[2]-13,int(34*scale)),badge,font=small_font,fill=(93,235,213,255))
+        gap=max(14,int(20*scale))
+        top=int(112*scale)
+        footer_top=height-int(143*scale)
+        bottom=footer_top-gap
+        inner_width=width-2*margin-gap
+        left_width=int(inner_width*0.39)
+        right_width=inner_width-left_width
+        left=(margin,top,margin+left_width,bottom)
+        right=(left[2]+gap,top,width-margin,bottom)
+        panel_fill=(15,23,37,255)
+        border=(48,64,82,255)
+        active=(55,212,190,255)
+        for name,box in (("folders",left),("files",right)):
+            is_active=focus==name
+            draw.rounded_rectangle(box,radius=16,fill=panel_fill,outline=active if is_active else border,width=3 if is_active else 2)
+        head_y=top+int(18*scale)
+        folder_heading=f"FOLDERS  {len(folders)}"
+        file_heading=self._fit_text(draw,f"FILES IN {folder}  {len(files)}",section_font,right_width-2*margin)
+        draw.text((left[0]+int(20*scale),head_y),folder_heading,font=section_font,fill=(237,244,252,255))
+        draw.text((right[0]+int(20*scale),head_y),file_heading,font=section_font,fill=(237,244,252,255))
+        row_top=top+int(66*scale)
+        row_height=max(32,int(42*scale))
+        visible=max(1,int((bottom-row_top-int(14*scale))//row_height))
+        folder_start=max(0,min(folder_index-visible+1,len(folders)-visible))
+        file_start=max(0,min(file_index-visible+1,len(files)-visible))
+        def draw_rows(items,selected,start,box,is_active,kind):
+            max_text=box[2]-box[0]-int(38*scale)
+            for row in range(min(visible,max(0,len(items)-start))):
+                index=start+row
+                y=row_top+row*row_height
+                chosen=index==selected
+                if chosen:
+                    fill=(24,74,78,255) if is_active else (35,49,63,255)
+                    draw.rounded_rectangle((box[0]+int(10*scale),y,box[2]-int(10*scale),y+row_height-int(3*scale)),radius=8,fill=fill)
+                    draw.text((box[0]+int(17*scale),y+int(7*scale)),">",font=row_font,fill=(94,240,216,255) if is_active else (151,171,191,255))
+                value=str(items[index])
+                label="/" if kind=="folder" and value=="/" else (Path(value).name if kind=="file" else value)
+                label=self._fit_text(draw,label,row_font,max_text-int(26*scale))
+                color=(247,251,255,255) if chosen else (177,192,210,255)
+                draw.text((box[0]+int(43*scale),y+int(8*scale)),label,font=row_font,fill=color)
+            if not items:
+                message="No video files in this folder" if kind=="file" else "No folders"
+                draw.text((box[0]+int(22*scale),row_top+int(8*scale)),message,font=small_font,fill=(137,153,174,255))
+            elif len(items)>visible:
+                count=f"{start+1}-{min(len(items),start+visible)} of {len(items)}"
+                draw.text((box[2]-int(18*scale)-draw.textbbox((0,0),count,font=small_font)[2],top+int(22*scale)),count,font=small_font,fill=(137,153,174,255))
+        draw_rows(folders,folder_index,folder_start,left,focus=="folders","folder")
+        draw_rows(files,file_index,file_start,right,focus=="files","file")
+        footer=(margin,footer_top,width-margin,height-margin)
+        draw.rounded_rectangle(footer,radius=14,fill=(14,22,35,255),outline=border,width=2)
+        draw.text((margin+int(20*scale),footer_top+int(12*scale)),"HOTKEYS",font=self._browser_font(max(17,int(18*scale)),True),fill=(88,228,206,255))
+        hotkeys=[
+            "UP / DOWN   Move in active list",
+            "LEFT / RIGHT / TAB / A   Switch pane",
+            "ENTER or N / KEY1   Play selected folder or file",
+            "ESC / KEY3   Close browser",
+        ]
+        col_width=(width-2*margin-int(45*scale))//2
+        x1=margin+int(20*scale)
+        x2=x1+col_width
+        y1=footer_top+int(45*scale)
+        line_gap=int(29*scale)
+        draw.text((x1,y1),hotkeys[0],font=small_font,fill=(210,220,233,255))
+        draw.text((x2,y1),hotkeys[1],font=small_font,fill=(210,220,233,255))
+        draw.text((x1,y1+line_gap),hotkeys[2],font=small_font,fill=(210,220,233,255))
+        draw.text((x2,y1+line_gap),hotkeys[3],font=small_font,fill=(210,220,233,255))
+        self.browser_image.write_bytes(canvas.tobytes("raw","BGRA"))
+        self._request(["overlay-add",63,0,0,str(self.browser_image),0,"bgra",width,height,width*4])
+        self.browser_overlay=True
+
     def _spec(self):
         value=self.load_config().get("sidebars","#000000").strip()
         if value.lower()=="static": return ("static",None)
@@ -148,7 +281,9 @@ class SidebarManager:
             if now>=self.next_message_check:
                 display=self._request(["get_property","osd-dimensions"])
                 if isinstance(display,dict):
-                    self._sync_message(int(display.get("w",0)),int(display.get("h",0)))
+                    width=int(display.get("w",0)); height=int(display.get("h",0))
+                    self._sync_message(width,height)
+                    self._sync_browser(width,height)
                 self.next_message_check=now+0.1
             if now<self.next_check: return
             kind,value=self._spec()
@@ -207,8 +342,9 @@ class SidebarManager:
         try:
             self._remove()
             if self.message_overlay: self._request(["overlay-remove",62])
+            if self.browser_overlay: self._request(["overlay-remove",63])
         except (OSError,RuntimeError): pass
         self._disconnect()
-        for path in (*self.paths,self.message_image):
+        for path in (*self.paths,self.message_image,self.browser_image):
             path.unlink(missing_ok=True)
 
