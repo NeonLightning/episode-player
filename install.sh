@@ -9,6 +9,10 @@ if ! id bartman >/dev/null 2>&1; then
     echo "The bartman account must exist before installation." >&2
     exit 1
 fi
+if [ "$(id -u bartman)" -ne 1000 ] || [ "$(id -g bartman)" -ne 1000 ]; then
+    echo "This package expects bartman to have UID and GID 1000." >&2
+    exit 1
+fi
 if [ ! -d /boot/firmware ]; then
     echo "Raspberry Pi OS boot partition /boot/firmware is required." >&2
     exit 1
@@ -19,7 +23,7 @@ PY_VERSION=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.versi
 PY_LIB="/usr/local/lib/python$PY_VERSION/dist-packages"
 
 apt-get update
-apt-get install -y --no-install-recommends mpv python3-gpiozero python3-lgpio python3-pil
+apt-get install -y --no-install-recommends mpv python3-gpiozero python3-lgpio python3-pil network-manager
 
 install -d -m 755 "$PY_LIB" /usr/local/bin /usr/local/sbin
 install -m 755 "$REPO_DIR/src/bin/episode-player" /usr/local/bin/episode-player
@@ -35,7 +39,7 @@ install -o bartman -g bartman -m 644 "$REPO_DIR/src/input/input.conf" /home/bart
 
 install -d -m 755 /boot/firmware/episode-player
 if [ ! -e /boot/firmware/episode-player/config.txt ]; then
-    install -o bartman -g bartman -m 600 "$REPO_DIR/config.example.txt" /boot/firmware/episode-player/config.txt
+    cp "$REPO_DIR/config.example.txt" /boot/firmware/episode-player/config.txt
 fi
 if [ ! -e /boot/episode-player ]; then
     ln -s firmware/episode-player /boot/episode-player

@@ -13,7 +13,7 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 
 ## Install
 
-The installer targets the `bartman` account and Raspberry Pi OS 13. It installs mpv, gpiozero, lgpio, and Pillow from apt.
+The installer targets the `bartman` account with UID/GID 1000 and Raspberry Pi OS 13. It installs mpv, gpiozero, lgpio, and Pillow from apt.
 
 ```sh
 sudo ./install.sh
