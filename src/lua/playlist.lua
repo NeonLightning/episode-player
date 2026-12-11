@@ -5,6 +5,7 @@ local state_path=home.."/.local/state/episode-player/state.json"
 local mode_path=home.."/.local/state/episode-player/random"
 local scope_path=home.."/.local/state/episode-player/scope"
 local catalog_path="/run/episode-player/catalog.json"
+local message_path="/run/episode-player/sidebar-message.json"
 local function read_file(path)
     local f=io.open(path,"r")
     if not f then return nil end
@@ -14,6 +15,14 @@ end
 local function write_file(path,value)
     local f=io.open(path,"w")
     if f then f:write(value); f:close() end
+end
+local function display_message(text,duration)
+    local tmp=message_path..".tmp"
+    local f=io.open(tmp,"w")
+    if not f then return end
+    f:write(utils.format_json({text=text,expires=os.time()+(duration or 4)}))
+    f:close()
+    os.rename(tmp,message_path)
 end
 local function read_catalog()
     return utils.parse_json(read_file(catalog_path) or "[]") or {}
@@ -152,7 +161,7 @@ end
 local function rebuild(folder,preferred)
     local files={}
     for _,path in ipairs(subset(folder)) do table.insert(files,path) end
-    if #files==0 then mp.osd_message("No videos in "..folder,4); return false end
+    if #files==0 then display_message("No videos in "..folder,4); return false end
     scope=folder
     write_file(scope_path,scope.."\n")
     if preferred then
@@ -196,10 +205,10 @@ mp.register_event("file-loaded",function()
         pending_restore=nil
     end
     if manual_label then
-        mp.osd_message(manual_label..": "..title(current),5)
+        display_message(manual_label..": "..title(current),5)
         manual_label=nil
     elseif pending_notice then
-        mp.osd_message(pending_notice,5)
+        display_message(pending_notice,5)
         pending_notice=nil
     end
     append_random_future()
@@ -214,7 +223,7 @@ local function toggle_random()
     else append_random_future() end
     local label=mode=="off" and "Random: off" or (mode=="all" and "Random: all shows" or "Random: folder "..active_folder())
     pending_notice=nil
-    mp.osd_message(label,5)
+    display_message(label,5)
 end
 local function newshow()
     catalog=read_catalog()
@@ -226,31 +235,36 @@ local function newshow()
     local next_scope=available[next_index]
     if mode=="all" then mode="folder"; write_file(mode_path,"folder\n") end
     manual_label="Show "..next_scope
-    if rebuild(next_scope) then mp.osd_message("Show: "..next_scope,5) else manual_label=nil end
+    if rebuild(next_scope) then display_message("Show: "..next_scope,5) else manual_label=nil end
 end
 local function allshows()
     catalog=read_catalog()
     local current=mp.get_property("path")
-    scope="all"
-    write_file(scope_path,"all\n")
-    if mode=="folder" then
+    local target=scope=="all" and folder_of(current) or "all"
+    if target=="all" and mode=="folder" then
         mode="all"
         write_file(mode_path,"all\n")
+    elseif target~="all" and mode=="all" then
+        mode="folder"
+        write_file(mode_path,"folder\n")
     end
+    scope=target
+    write_file(scope_path,scope.."\n")
     if mode=="off" then
         sync_ordered()
     else
         mp.commandv("playlist-clear")
         append_random_future()
     end
-    local label="All shows: "..title(current)
+    local label=scope=="all" and "All shows" or ("Show folder: "..scope)
     if mode~="off" then label=label.." (random)" end
-    mp.osd_message(label,5)
+    label=label..": "..title(current)
+    display_message(label,5)
 end
 local function manual_skip(command,label)
     append_random_future()
     manual_label=label
-    mp.osd_message(label.." episode...",2)
+    display_message(label.." episode...",2)
     mp.commandv(command,"force")
 end
 mp.register_script_message("toggle-random",toggle_random)
@@ -258,7 +272,7 @@ mp.register_script_message("next",function() manual_skip("playlist-next","Next")
 mp.register_script_message("previous",function() manual_skip("playlist-prev","Previous") end)
 mp.register_script_message("toggle-pause",function()
     mp.commandv("cycle","pause")
-    mp.osd_message(mp.get_property_native("pause") and "Paused" or "Playing",4)
+    display_message(mp.get_property_native("pause") and "Paused" or "Playing",4)
 end)
 mp.register_script_message("newshow",newshow)
 mp.register_script_message("allshows",allshows)
@@ -279,7 +293,7 @@ mp.register_script_message("catalog-updated",function()
     end
 end)
 mp.register_script_message("reboot",function()
-    mp.osd_message("Rebooting",2)
+    display_message("Rebooting",2)
     mp.commandv("run","sudo","-n","/usr/bin/systemctl","reboot")
 end)
 

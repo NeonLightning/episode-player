@@ -166,7 +166,7 @@ def main():
         args=["/usr/bin/mpv","--no-config","--fullscreen","--no-osc",
               "--loop-playlist=inf","--hwdec=no","--pause=yes","--vo=gpu","--gpu-context=drm",
               "--no-input-default-bindings","--no-input-builtin-bindings",
-              "--osd-level=1","--no-osd-bar","--osd-on-seek=no","--osd-playing-msg=","--osd-align-x=center",
+              "--osd-level=0","--no-osd-bar","--osd-on-seek=no","--osd-playing-msg=","--osd-align-x=center",
               "--input-terminal=yes",f"--playlist-start={start_index}",
               f"--input-ipc-server={SOCKET}",f"--script={LUA}",f"--input-conf={INPUT}",
               "--",*map(str,playlist)]
