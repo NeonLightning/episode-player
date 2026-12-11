@@ -1,8 +1,9 @@
 local utils=require "mp.utils"
-local root="/home/bartman/episodes"
-local state_path="/home/bartman/.local/state/episode-player/state.json"
-local mode_path="/home/bartman/.local/state/episode-player/random"
-local scope_path="/home/bartman/.local/state/episode-player/scope"
+local home=os.getenv("EPISODE_PLAYER_HOME") or os.getenv("HOME") or "/home"
+local root=home.."/episodes"
+local state_path=home.."/.local/state/episode-player/state.json"
+local mode_path=home.."/.local/state/episode-player/random"
+local scope_path=home.."/.local/state/episode-player/scope"
 local catalog_path="/run/episode-player/catalog.json"
 local function read_file(path)
     local f=io.open(path,"r")
