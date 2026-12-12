@@ -203,7 +203,9 @@ def main():
     write_catalog(files)
     no_signal=RUNTIME/"no-signal"
     signal_child=None
+    waited_for_files=False
     if not files:
+        waited_for_files=True
         no_signal.touch()
         time.sleep(0.2)
         if not (RUNTIME/"splash-running").exists():
@@ -226,6 +228,8 @@ def main():
             return 0
     no_signal.unlink(missing_ok=True)
     saved=read_state()
+    if waited_for_files:
+        saved["paused"]=False
     mode=read_mode(saved)
     write_mode(mode)
     scope=read_scope(saved)

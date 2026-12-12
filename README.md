@@ -17,15 +17,15 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 
 **You need:** a Raspberry Pi Zero 2 W running Raspberry Pi OS 13, an internet connection, and a Linux user account on the Pi.
 
-1. Download `episode-player-0.1.2.tar.gz` from the [latest release](https://github.com/NeonLightning/episode-player/releases/latest).
+1. Download `episode-player-0.1.3.tar.gz` from the [latest release](https://github.com/NeonLightning/episode-player/releases/latest).
 2. On the Pi, open Terminal and go to the folder where the download is saved. For the usual Downloads folder, enter:
    ```sh
    cd ~/Downloads
    ```
 3. Extract the download and enter its folder:
    ```sh
-   tar -xzf episode-player-0.1.2.tar.gz
-   cd episode-player-0.1.2
+   tar -xzf episode-player-0.1.3.tar.gz
+   cd episode-player-0.1.3
    ```
 4. Start the installer:
    ```sh
