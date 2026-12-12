@@ -112,7 +112,6 @@ install -m 644 "$REPO_DIR/src/python/episode_player_sidebars.py" "$PY_LIB/episod
 
 install -d -o "$PLAYER_UID" -g "$PLAYER_GID" -m 755 "$PLAYER_HOME/episodes" "$PLAYER_HOME/.config/episode-player" "$PLAYER_HOME/.local/state/episode-player"
 install -o "$PLAYER_UID" -g "$PLAYER_GID" -m 644 "$REPO_DIR/src/lua/playlist.lua" "$PLAYER_HOME/.config/episode-player/playlist.lua"
-install -o "$PLAYER_UID" -g "$PLAYER_GID" -m 644 "$REPO_DIR/src/input/input.conf" "$PLAYER_HOME/.config/episode-player/input.conf"
 
 echo "[4/5] Preparing the boot partition and settings file..."
 # The FAT boot volume has one owner for all files. Match it to the selected player account.

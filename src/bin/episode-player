@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-import json, os, random, re, signal, socket, subprocess, sys, time
+import glob, json, os, random, re, select, signal, socket, struct, subprocess, sys, time
 from pathlib import Path
 from episode_player_config import load_config
 from episode_player_sidebars import SidebarManager
@@ -12,7 +12,6 @@ READY_MARKER=RUNTIME/"ready"
 CATALOG=RUNTIME/"catalog.json"
 CONFIG=PLAYER_HOME/".config/episode-player"
 LUA=CONFIG/"playlist.lua"
-INPUT=CONFIG/"input.conf"
 STATE_DIR=PLAYER_HOME/".local/state/episode-player"
 STATE_FILE=STATE_DIR/"state.json"
 MODE_FILE=STATE_DIR/"random"
@@ -20,6 +19,8 @@ SCOPE_FILE=STATE_DIR/"scope"
 EXTENSIONS={".avi",".mkv",".mp4",".m4v",".mov",".webm",".mpg",".mpeg",".ts",".wmv"}
 DEFAULT_BUTTONS={"playpause":19,"next":26,"prev":5,"random":6,"newshow":21,"allshows":20,"folderpicker":16}
 MESSAGES={"playpause":"toggle-pause","next":"next","prev":"previous","random":"toggle-random","newshow":"newshow","allshows":"allshows","folderpicker":"folder-picker"}
+KEY_MESSAGES={1:MESSAGES["folderpicker"],30:MESSAGES["allshows"],35:"hotkey-help",49:MESSAGES["newshow"],103:MESSAGES["random"],105:MESSAGES["prev"],106:MESSAGES["next"],108:MESSAGES["playpause"]}
+INPUT_EVENT=struct.Struct("@llHHi")
 PROCESS=None
 STOPPING=False
 FILE_SETTLE_SECONDS=3
@@ -128,6 +129,70 @@ def button_map():
         used.add(pin)
         valid[action]=pin
     return valid
+
+class KeyboardReader:
+    def __init__(self):
+        self.devices={}
+        self.last_scan=0.0
+        self.last_key={}
+
+    def _remove(self,path):
+        fd=self.devices.pop(path,None)
+        if fd is not None:
+            try: os.close(fd)
+            except OSError: pass
+
+    def scan(self,now):
+        if now<self.last_scan+5:
+            return
+        paths=set(glob.glob("/dev/input/event*"))
+        for path in set(self.devices)-paths:
+            self._remove(path)
+        required=KEY_MESSAGES.keys()
+        for path in paths-set(self.devices):
+            name=path.rsplit("/",1)[-1]
+            caps=Path("/sys/class/input")/name/"device/capabilities/key"
+            try:
+                words=caps.read_text().split()
+                bits=int("".join(words),16)
+                if not all(bits & (1<<code) for code in required):
+                    continue
+                self.devices[path]=os.open(path,os.O_RDONLY|os.O_NONBLOCK|os.O_CLOEXEC)
+            except (OSError,ValueError):
+                continue
+        self.last_scan=now
+
+    def tick(self,now):
+        self.scan(now)
+        if not self.devices:
+            return
+        try:
+            ready,_,_=select.select(list(self.devices.values()),[],[],0)
+        except (OSError,ValueError):
+            self.last_scan=0
+            return
+        for path,fd in list(self.devices.items()):
+            if fd not in ready:
+                continue
+            try:
+                data=os.read(fd,INPUT_EVENT.size*64)
+            except BlockingIOError:
+                continue
+            except OSError:
+                self._remove(path)
+                continue
+            for offset in range(0,len(data)-INPUT_EVENT.size+1,INPUT_EVENT.size):
+                _,_,event_type,code,value=INPUT_EVENT.unpack_from(data,offset)
+                if event_type!=1 or value!=1 or code not in KEY_MESSAGES:
+                    continue
+                if now-self.last_key.get(code,0.0)<0.05:
+                    continue
+                self.last_key[code]=now
+                send(KEY_MESSAGES[code])
+
+    def close(self):
+        for path in list(self.devices):
+            self._remove(path)
 
 def folder_of(path):
     try: parent=Path(path).parent.relative_to(EPISODES)
@@ -243,17 +308,20 @@ def main():
         playlist=[random_first(files,mode,scope,saved.get("file"))]
         start_index=0
     buttons=[]
+    keyboard=None
     sidebars=None
     try:
         SOCKET.unlink(missing_ok=True)
         args=["/usr/bin/mpv","--no-config","--really-quiet","--fullscreen","--no-osc",
               "--loop-playlist=inf","--hwdec=no","--pause=yes","--vo=gpu","--gpu-context=drm",
               "--no-input-default-bindings","--no-input-builtin-bindings",
+              "--input-terminal=no","--input-vo-keyboard=no",
               "--osd-level=0","--no-osd-bar","--osd-on-seek=no","--osd-playing-msg=","--osd-align-x=center",
-              "--input-terminal=yes",f"--playlist-start={start_index}",
-              f"--input-ipc-server={SOCKET}",f"--script={LUA}",f"--input-conf={INPUT}",
+              f"--playlist-start={start_index}",
+              f"--input-ipc-server={SOCKET}",f"--script={LUA}",
               "--",*map(str,playlist)]
         PROCESS=subprocess.Popen(args)
+        keyboard=KeyboardReader()
         handoff_boot_splash()
         try:
             from gpiozero import Button
@@ -274,6 +342,7 @@ def main():
         while PROCESS.poll() is None:
             now=time.monotonic()
             if sidebars: sidebars.tick(now)
+            if keyboard: keyboard.tick(now)
             if now>=next_save:
                 save_state()
                 next_save=now+5
@@ -303,6 +372,7 @@ def main():
         return PROCESS.returncode
     finally:
         if sidebars: sidebars.close()
+        if keyboard: keyboard.close()
         for button in buttons: button.close()
         SOCKET.unlink(missing_ok=True)
         READY_MARKER.unlink(missing_ok=True)
