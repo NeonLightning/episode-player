@@ -281,11 +281,21 @@ def main():
                         write_catalog(files)
                         send("catalog-updated")
                         print(f"Episode catalog updated: {len(files)} videos",flush=True)
+                        if not files:
+                            save_state()
+                            request(["quit"])
+                            try: PROCESS.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                PROCESS.terminate()
+                                PROCESS.wait(timeout=2)
+                            return 1
                 except OSError as exc:
                     print(f"Episode scan deferred: {exc}",file=sys.stderr)
                 next_scan=now+5
             time.sleep(.03)
         save_state()
+        if not list_files():
+            return 1
         return PROCESS.returncode
     finally:
         if sidebars: sidebars.close()

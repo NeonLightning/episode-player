@@ -5,7 +5,7 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 ## Features
 
 - Plays video files under the selected Linux user's `~/episodes` directory and mounted USB drives.
-- Updates the library every five seconds as files and folders change. Newly copied videos are added after they have stopped changing and their last write is at least 3 seconds old, so an in-progress network copy is not opened for playback.
+- Updates the library every five seconds as files and folders change. Newly copied videos are added after they have stopped changing and their last write is at least 3 seconds old, so an in-progress network copy is not opened for playback. If all playable files are removed, the player returns to the static NO SIGNAL screen.
 - Remembers episode, position, pause state, random mode, and selected folder.
 - Cycles random mode through off, random within a folder, and random across all folders. The all-shows control toggles between all folders and the current episode folder (including subfolders), keeping the current episode and position. Random mode stays enabled and adapts between folder and all-folder random.
 - Draws animated static (animated at 15 fps with more dark-gray pixels), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
@@ -17,15 +17,15 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 
 **You need:** a Raspberry Pi Zero 2 W running Raspberry Pi OS 13, an internet connection, and a Linux user account on the Pi.
 
-1. Download `episode-player-0.1.1.tar.gz` from the [latest release](https://github.com/NeonLightning/episode-player/releases/latest).
+1. Download `episode-player-0.1.2.tar.gz` from the [latest release](https://github.com/NeonLightning/episode-player/releases/latest).
 2. On the Pi, open Terminal and go to the folder where the download is saved. For the usual Downloads folder, enter:
    ```sh
    cd ~/Downloads
    ```
 3. Extract the download and enter its folder:
    ```sh
-   tar -xzf episode-player-0.1.1.tar.gz
-   cd episode-player-0.1.1
+   tar -xzf episode-player-0.1.2.tar.gz
+   cd episode-player-0.1.2
    ```
 4. Start the installer:
    ```sh
