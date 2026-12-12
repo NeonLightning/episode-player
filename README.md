@@ -8,19 +8,37 @@ A full-screen, keyboard and GPIO controlled episode player for a Raspberry Pi Ze
 - Updates the library every five seconds as files and folders change.
 - Remembers episode, position, pause state, random mode, and selected folder.
 - Cycles random mode through off, random within a folder, and random across all folders. The all-shows control toggles between all folders and the current episode folder (including subfolders), keeping the current episode and position. Random mode stays enabled and adapts between folder and all-folder random.
-- Draws animated static (15 fps while playing, frozen while paused, with more dark-gray pixels), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
+- Draws animated static (animated at 15 fps with more dark-gray pixels), a solid color, or an image in the side bars of 4:3 video on widescreen displays.
 - Opens a full-screen, two-pane folder and file browser with its hotkeys listed on screen. Pick a folder to play its subtree or pick a video to start from that file.
 - Reads Wi-Fi credentials and GPIO assignments from one config on the Windows-readable boot partition.
+- Starts an early boot splash before networking using generated TV static. When the episodes folder is empty, it displays the same static with centered “NO SIGNAL” text and waits for videos to be added.
 
 ## Install
 
-The installer works with any existing Linux account that has a home directory. When run with `sudo`, it uses the invoking account automatically. Override it when needed:
+**You need:** a Raspberry Pi Zero 2 W running Raspberry Pi OS 13, an internet connection, and a Linux user account on the Pi.
 
-```sh
-sudo env PLAYER_USER=yourusername ./install.sh
-```
+1. Download `episode-player-0.1.0.tar.gz` from the [latest release](https://github.com/NeonLightning/episode-player/releases/latest).
+2. On the Pi, open Terminal and go to the folder where the download is saved. For the usual Downloads folder, enter:
+   ```sh
+   cd ~/Downloads
+   ```
+3. Extract the download and enter its folder:
+   ```sh
+   tar -xzf episode-player-0.1.0.tar.gz
+   cd episode-player-0.1.0
+   ```
+4. Start the installer:
+   ```sh
+   sudo ./install.sh
+   ```
+5. Read the short summary and press Enter to continue. When it finishes, reboot:
+   ```sh
+   sudo reboot
+   ```
 
-The installer creates the episode folder and user configuration directories, adds that account to the required device groups, and installs mpv, gpiozero, lgpio, Pillow, and NetworkManager support from apt.
+The installer automatically uses the Linux account you ran `sudo` from. It creates that account's `episodes` folder and installs the required player, GPIO, Wi-Fi, and boot files. If it cannot identify the account, it asks for the Linux username. The installer may take a few minutes while it downloads packages.
+
+After reboot, copy videos into `~/episodes`. To set Wi-Fi or GPIO buttons, edit `/boot/episode-player/config.txt` (on Windows, open `episode-player\config.txt` on the SD card's boot drive).
 
 ## Configuration
 
@@ -38,6 +56,12 @@ This applies when media reports a 4:3 aspect ratio and the display is wider. Bar
 
 Set `ssid="..."` and `pass="..."` for Wi-Fi setup at boot. Empty fields leave existing NetworkManager profiles available. Keep credentials out of Git.
 
+## Boot splash and no-signal screen
+
+The early splash service is a small native program that generates dark animated TV static directly in the Raspberry Pi framebuffer. It uses no Python, GIF decoder, media player, or audio. It stays visible while the episode player starts and releases the display once mpv reports its video output is ready. If no supported videos are found in the episodes folder, it keeps showing static with centered “NO SIGNAL” text and watches for videos to be added.
+
+The installer suppresses firmware splash graphics, kernel messages, and systemd status text on the HDMI console. SSH remains available during boot.
+
 ## Controls
 
 | Action | Keyboard | Default BCM GPIO |
@@ -49,9 +73,9 @@ Set `ssid="..."` and `pass="..."` for Wi-Fi setup at boot. Empty fields leave ex
 | Next show folder | N | 21 |
 | All shows | A | 20 |
 | Open or close the folder browser | Escape | 16 |
-| Show hotkey list | ? | — |
+| Show hotkey list | h | — |
 
-The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons are active low and use internal pull-ups. Escape or KEY3 opens the browser. Folders appear on the left and their direct video files on the right. Up/Down browse the active pane. In the folder pane, Right opens its files and Left starts folder playback; in the file pane, Left returns to folders and Right starts the selected video. This contextual arrow guide appears in the browser footer. Escape or KEY3 closes the browser. Press ? during playback for the on-screen keyboard and GPIO hotkey list. Set BCM numbers in the config and restart `episode-player.service` after changing GPIO assignments.
+The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons are active low and use internal pull-ups. Escape or KEY3 opens the browser. Folders appear on the left and their direct video files on the right. Up/Down browse the active pane. In the folder pane, Right opens its files and Left starts folder playback; in the file pane, Left returns to folders and Right starts the selected video. This contextual arrow guide appears in the browser footer. Escape or KEY3 closes the browser. Press lowercase h during playback to open or close the on-screen keyboard and GPIO hotkey list. Set BCM numbers in the config and restart `episode-player.service` after changing GPIO assignments.
 
 ## Services and files
 
@@ -63,6 +87,8 @@ The GPIO defaults match the Waveshare LCD HAT joystick and KEY1–KEY3. Buttons 
 
 The optional `rpi/80-zram-only.conf` is packaged as a reference and is not installed automatically.
 
+The optional boot speed profile is in `optional/boot-speedup/`. It disables the completed cloud-init stages and unneeded boot services, enables zram-only swap, checks that saved Wi-Fi and SSH are working first, and has a rollback script. It is not applied by the default installer.
+
 ## Package archive
 
-After committing the repository, run `./package.sh` to create `dist/episode-player-0.1.0.tar.gz`.
+Run the package script to create a tarball from the current worktree.

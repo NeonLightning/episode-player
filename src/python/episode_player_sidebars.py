@@ -29,7 +29,15 @@ class SidebarManager:
         self.browser_signature=None
         self.browser_overlay=False
         self.browser_image=self.runtime/"browser.bgra"
+        self.help_path=self.runtime/"hotkey-help.json"
+        self.help_signature=None
+        self.help_overlay=False
+        self.help_image=self.runtime/"hotkey-help.bgra"
         self.paths=(self.runtime/"sidebar-left.bgra",self.runtime/"sidebar-right.bgra")
+        self.static_frames=[]
+        self.static_frame_index=0
+        self.static_geometry=None
+        self.static_frame_limit=24
 
     def _request(self,command):
         if self.client is None:
@@ -59,8 +67,18 @@ class SidebarManager:
         self.browser_signature=None
         self.buffer=b""
 
+    def _clear_static_cache(self):
+        for left,right in self.static_frames:
+            left.unlink(missing_ok=True)
+            right.unlink(missing_ok=True)
+        self.static_frames=[]
+        self.static_frame_index=0
+        self.static_geometry=None
+
     def _remove(self):
         # Overlay state can outlive an IPC connection, so always clear both IDs.
+        if self.static_frames:
+            self._clear_static_cache()
         for overlay_id in (60,61):
             self._request(["overlay-remove",overlay_id])
         self.signature=None
@@ -236,6 +254,51 @@ class SidebarManager:
         self._request(["overlay-add",63,0,0,str(self.browser_image),0,"bgra",width,height,width*4])
         self.browser_overlay=True
 
+    def _sync_help(self,width,height):
+        if width<1 or height<1:
+            return
+        try:
+            stat=self.help_path.stat()
+            signature=(stat.st_mtime_ns,stat.st_size,width,height)
+        except OSError:
+            signature=(None,width,height)
+        if signature==self.help_signature:
+            return
+        self.help_signature=signature
+        try:
+            payload=json.loads(self.help_path.read_text(encoding="utf-8"))
+        except (OSError,ValueError,TypeError):
+            payload={}
+        if not payload.get("visible"):
+            if self.help_overlay:
+                self._request(["overlay-remove",59])
+                self.help_overlay=False
+            return
+        size=512
+        canvas=Image.new("RGBA",(size,size),(8,14,25,255))
+        draw=ImageDraw.Draw(canvas)
+        draw.rounded_rectangle((3,3,size-4,size-4),radius=18,fill=(8,14,25,255),outline=(55,212,190,255),width=3)
+        title_font=self._browser_font(28,True)
+        font=self._browser_font(21)
+        small_font=self._browser_font(17)
+        draw.text((22,20),"EPISODE PLAYER HOTKEYS",font=title_font,fill=(247,251,255,255))
+        draw.text((22,72),"KEY",font=small_font,fill=(88,228,206,255))
+        draw.text((126,72),"GPIO",font=small_font,fill=(88,228,206,255))
+        draw.text((222,72),"ACTION",font=small_font,fill=(88,228,206,255))
+        y=110
+        for item in payload.get("bindings") or []:
+            draw.text((22,y),str(item.get("key","")),font=font,fill=(247,251,255,255))
+            draw.text((126,y),str(item.get("gpio","")),font=font,fill=(210,220,233,255))
+            action=self._fit_text(draw,str(item.get("action","")),font,size-244)
+            draw.text((222,y),action,font=font,fill=(210,220,233,255))
+            y+=44
+        draw.text((22,472),"Press h to close",font=small_font,fill=(139,158,182,255))
+        self.help_image.write_bytes(canvas.tobytes("raw","BGRA"))
+        x=(width-size)//2
+        y=(height-size)//2
+        self._request(["overlay-add",59,x,y,str(self.help_image),0,"bgra",size,size,size*4])
+        self.help_overlay=True
+
     def _spec(self):
         value=self.load_config().get("sidebars","#000000").strip()
         if value.lower()=="static": return ("static",None)
@@ -244,7 +307,7 @@ class SidebarManager:
         if value:
             path=Path(value).expanduser()
             if not path.is_absolute():
-                path=Path("/boot/episode-player")/path
+                path=Path("/boot/firmware/episode-player")/path
             return ("image",path)
         return ("color","#000000")
 
@@ -274,13 +337,13 @@ class SidebarManager:
                     width=int(display.get("w",0)); height=int(display.get("h",0))
                     self._sync_message(width,height)
                     self._sync_browser(width,height)
+                    self._sync_help(width,height)
                 self.next_message_check=now+0.1
             if self.browser_overlay or now<self.next_check: return
             kind,value=self._spec()
             video=self._request(["get_property","video-params"])
             display=self._request(["get_property","osd-dimensions"])
-            paused=self._request(["get_property","pause"]) is True if kind=="static" else False
-            self.next_check=now+((1.0/15.0) if kind=="static" and not paused else 1.0)
+            self.next_check=now+((1.0/15.0) if kind=="static" else 1.0)
             if not isinstance(video,dict) or not isinstance(display,dict):
                 self._remove()
                 return
@@ -309,12 +372,34 @@ class SidebarManager:
             if kind=="image":
                 stamp=value.stat().st_mtime_ns
             signature=(kind,str(value),stamp,width,height,left_width,right_width)
-            if signature==self.signature and (kind!="static" or paused): return
-            left,right=self._render(kind,value,width,height,left_width,right_width)
-            for path,data in zip(self.paths,(left,right)):
-                path.write_bytes(data)
-            self._request(["overlay-add",60,0,0,str(self.paths[0]),0,"bgra",left_width,height,left_width*4])
-            self._request(["overlay-add",61,width-right_width,0,str(self.paths[1]),0,"bgra",right_width,height,right_width*4])
+            if kind=="static":
+                if signature!=self.static_geometry:
+                    self._clear_static_cache()
+                    self.static_geometry=signature
+                if len(self.static_frames)<self.static_frame_limit:
+                    left,right=self._render(kind,value,width,height,left_width,right_width)
+                    index=len(self.static_frames)
+                    paths=(
+                        self.runtime/f"sidebar-static-{index:02d}-left.bgra",
+                        self.runtime/f"sidebar-static-{index:02d}-right.bgra",
+                    )
+                    paths[0].write_bytes(left)
+                    paths[1].write_bytes(right)
+                    self.static_frames.append(paths)
+                    selected=paths
+                else:
+                    selected=self.static_frames[self.static_frame_index]
+                    self.static_frame_index=(self.static_frame_index+1)%len(self.static_frames)
+            else:
+                if signature==self.signature: return
+                if self.static_frames:
+                    self._clear_static_cache()
+                left,right=self._render(kind,value,width,height,left_width,right_width)
+                for path,data in zip(self.paths,(left,right)):
+                    path.write_bytes(data)
+                selected=self.paths
+            self._request(["overlay-add",60,0,0,str(selected[0]),0,"bgra",left_width,height,left_width*4])
+            self._request(["overlay-add",61,width-right_width,0,str(selected[1]),0,"bgra",right_width,height,right_width*4])
             self.signature=signature
             self.bars_added=True
             # Add the message after the bars once to keep it in front of them.
@@ -324,7 +409,6 @@ class SidebarManager:
         except (OSError,ValueError,RuntimeError,OverflowError) as exc:
             message=f"Sidebar overlay unavailable: {type(exc).__name__}: {exc}"
             if message!=self.last_error:
-                print(message,flush=True)
                 self.last_error=message
             self._disconnect()
             self.next_check=now+2.0
@@ -334,8 +418,10 @@ class SidebarManager:
             self._remove()
             if self.message_overlay: self._request(["overlay-remove",62])
             if self.browser_overlay: self._request(["overlay-remove",63])
+            if self.help_overlay: self._request(["overlay-remove",59])
         except (OSError,RuntimeError): pass
         self._disconnect()
-        for path in (*self.paths,self.message_image,self.browser_image):
+        self._clear_static_cache()
+        for path in (*self.paths,self.message_image,self.browser_image,self.help_image):
             path.unlink(missing_ok=True)
 

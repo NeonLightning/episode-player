@@ -1,14 +1,35 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+fail() {
+    status=$?
+    echo >&2
+    echo "Installation stopped near line $1. Check the message above." >&2
+    echo "If a package download failed, check the Pi's internet connection and run sudo ./install.sh again." >&2
+    exit "$status"
+}
+trap 'fail "$LINENO"' ERR
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ "$(id -u)" -ne 0 ]; then
-    echo "Run with sudo. The installer uses SUDO_USER, or accepts PLAYER_USER=..." >&2
+    echo "Please run this from the extracted Episode Player folder with:" >&2
+    echo "  sudo ./install.sh" >&2
     exit 1
 fi
 
 PLAYER_USER=${PLAYER_USER:-${SUDO_USER:-}}
 if [ -z "$PLAYER_USER" ]; then
-    echo "Set PLAYER_USER to the Linux account that will own playback." >&2
+    if [ -t 0 ]; then
+        printf "Linux username that should own Episode Player (for example, pi): "
+        IFS= read -r PLAYER_USER
+    else
+        echo "Could not tell which Linux account should own playback. Run with sudo from that account, or set PLAYER_USER." >&2
+        exit 1
+    fi
+fi
+if [ -z "$PLAYER_USER" ]; then
+    echo "No username was entered. Nothing was installed." >&2
     exit 1
 fi
 case "$PLAYER_USER" in
@@ -49,12 +70,38 @@ if [ ! -d /boot/firmware ]; then
 fi
 
 REPO_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-PY_VERSION=$(python3 -c 'import sys; print(f"${sys.version_info.major}.${sys.version_info.minor}")')
+PY_VERSION=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
 PY_LIB="/usr/local/lib/python$PY_VERSION/dist-packages"
 
+echo
+echo "Installing Episode Player for $PLAYER_USER."
+echo "This will install the player, add it to the required device groups, configure the boot settings, and start playback."
+if [ -t 0 ]; then
+    printf "Continue? [Y/n] "
+    IFS= read -r answer
+    case "$answer" in n|N|no|NO) echo "Cancelled. Nothing was installed."; exit 0 ;; esac
+fi
+echo
+echo "[1/5] Installing required playback and GPIO packages..."
 apt-get update
 apt-get install -y --no-install-recommends mpv python3-gpiozero python3-lgpio python3-pil network-manager
+echo "[2/5] Preparing the boot splash..."
+if command -v gcc >/dev/null 2>&1; then
+    gcc -O2 -std=c11 -Wall -Wextra -D_DEFAULT_SOURCE \
+        "$REPO_DIR/src/native/episode-player-splash.c" -o /usr/local/bin/episode-player-splash
+else
+    BUILD_BEFORE=$(mktemp)
+    BUILD_AFTER=$(mktemp)
+    dpkg-query -W -f='${binary:Package}\n' | sort > "$BUILD_BEFORE"
+    apt-get install -y --no-install-recommends gcc libc6-dev
+    gcc -O2 -std=c11 -Wall -Wextra -D_DEFAULT_SOURCE \
+        "$REPO_DIR/src/native/episode-player-splash.c" -o /usr/local/bin/episode-player-splash
+    dpkg-query -W -f='${binary:Package}\n' | sort > "$BUILD_AFTER"
+    comm -13 "$BUILD_BEFORE" "$BUILD_AFTER" | xargs -r apt-get purge -y
+    rm -f "$BUILD_BEFORE" "$BUILD_AFTER"
+fi
 
+echo "[3/5] Installing Episode Player files..."
 install -d -m 755 "$PY_LIB" /usr/local/bin /usr/local/sbin /etc/episode-player
 install -m 755 "$REPO_DIR/src/bin/episode-player" /usr/local/bin/episode-player
 for program in episode-boot-wifi episode-usb-mount episode-usb-mount-all episode-usb-unmount; do
@@ -67,6 +114,7 @@ install -d -o "$PLAYER_UID" -g "$PLAYER_GID" -m 755 "$PLAYER_HOME/episodes" "$PL
 install -o "$PLAYER_UID" -g "$PLAYER_GID" -m 644 "$REPO_DIR/src/lua/playlist.lua" "$PLAYER_HOME/.config/episode-player/playlist.lua"
 install -o "$PLAYER_UID" -g "$PLAYER_GID" -m 644 "$REPO_DIR/src/input/input.conf" "$PLAYER_HOME/.config/episode-player/input.conf"
 
+echo "[4/5] Preparing the boot partition and settings file..."
 # The FAT boot volume has one owner for all files. Match it to the selected player account.
 python3 - "$PLAYER_UID" "$PLAYER_GID" <<'PYFSTAB'
 import os,sys,tempfile
@@ -105,6 +153,9 @@ fi
 install -m 644 "$REPO_DIR/systemd/episode-player.service" /tmp/episode-player.service.in
 sed -e "s|@PLAYER_USER@|$PLAYER_USER|g" -e "s|@PLAYER_GROUP@|$PLAYER_GROUP|g" -e "s|@PLAYER_HOME@|$PLAYER_HOME|g" /tmp/episode-player.service.in > /etc/systemd/system/episode-player.service
 rm -f /tmp/episode-player.service.in
+install -m 644 "$REPO_DIR/systemd/episode-player-splash.service" /tmp/episode-player-splash.service.in
+sed -e "s|@PLAYER_USER@|$PLAYER_USER|g" -e "s|@PLAYER_GROUP@|$PLAYER_GROUP|g" -e "s|@PLAYER_HOME@|$PLAYER_HOME|g" /tmp/episode-player-splash.service.in > /etc/systemd/system/episode-player-splash.service
+rm -f /tmp/episode-player-splash.service.in
 install -m 644 "$REPO_DIR/systemd/episode-boot-wifi.service" /etc/systemd/system/episode-boot-wifi.service
 install -m 644 "$REPO_DIR/systemd/episode-usb-mount-all.service" /etc/systemd/system/episode-usb-mount-all.service
 install -m 644 "$REPO_DIR/systemd/episode-usb-mount@.service" /etc/systemd/system/episode-usb-mount@.service
@@ -113,12 +164,41 @@ usermod -aG video,render,input,gpio,audio "$PLAYER_USER"
 printf 'EPISODE_PLAYER_HOME=%s\n' "$PLAYER_HOME" > /etc/default/episode-player
 chmod 644 /etc/default/episode-player
 rm -f /etc/sudoers.d/episode-player-reboot
+# Keep firmware and kernel status text off the HDMI console.
+python3 - <<'PYBOOT'
+from pathlib import Path
+cmdline = Path("/boot/firmware/cmdline.txt")
+tokens = cmdline.read_text().split()
+for key, value in (("quiet", None), ("loglevel", "0"), ("logo.nologo", None),
+                   ("vt.global_cursor_default", "0"), ("systemd.show_status", "false"),
+                   ("udev.log_level", "0")):
+    if not any(token == key or (value is not None and token.startswith(key + "=")) for token in tokens):
+        tokens.append(key if value is None else key + "=" + value)
+cmdline.write_text(" ".join(tokens) + "\n")
+firmware = Path("/boot/firmware/config.txt")
+lines = firmware.read_text().splitlines()
+updated = []
+found = False
+for line in lines:
+    if line.strip().startswith("disable_splash="):
+        updated.append("disable_splash=1")
+        found = True
+    else:
+        updated.append(line)
+if not found:
+    updated.append("disable_splash=1")
+firmware.write_text("\n".join(updated) + "\n")
+PYBOOT
 
+echo "[5/5] Starting Episode Player..."
 udevadm control --reload
 systemctl daemon-reload
-systemctl enable episode-boot-wifi.service episode-player.service
+systemctl enable episode-boot-wifi.service episode-player-splash.service episode-player.service
 systemctl restart episode-boot-wifi.service
 systemctl restart episode-player.service
 
-echo "Installed Episode Player for $PLAYER_USER. Config: /boot/episode-player/config.txt"
-echo "Restart episode-player.service after changing GPIO assignments."
+echo
+echo "Episode Player is installed for $PLAYER_USER."
+echo "Add videos to: $PLAYER_HOME/episodes"
+echo "Settings file: /boot/episode-player/config.txt"
+echo "Edit the settings file, then reboot the Pi to apply Wi-Fi or button changes." 

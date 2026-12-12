@@ -128,14 +128,80 @@ def random_first(files,mode,scope,previous):
     alternatives=[p for p in choices if str(p)!=previous]
     return random.choice(alternatives or choices)
 
+def handoff_boot_splash():
+    running=RUNTIME/"splash-running"
+    if not running.exists():
+        return
+    deadline=time.monotonic()+6.0
+    ready=False
+    while running.exists() and time.monotonic()<deadline:
+        try:
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+                client.settimeout(0.25)
+                client.connect(str(SOCKET))
+                client.sendall(b'{"command":["get_property","vo-configured"],"request_id":1}\n')
+                client.settimeout(0.5)
+                pending=b""
+                while b"\n" not in pending:
+                    chunk=client.recv(4096)
+                    if not chunk:
+                        break
+                    pending+=chunk
+            for line in pending.splitlines():
+                reply=json.loads(line)
+                if reply.get("request_id")==1 and reply.get("error")=="success" and reply.get("data") is True:
+                    ready=True
+                    break
+            if ready:
+                break
+        except (OSError,ValueError,IndexError):
+            pass
+        time.sleep(0.1)
+    stopped=RUNTIME/"splash-stopped"
+    stopped.unlink(missing_ok=True)
+    try:
+        splash_pid=int(running.read_text().strip())
+        os.kill(splash_pid,signal.SIGTERM)
+    except (OSError,ValueError):
+        (RUNTIME/"splash-stop").touch()
+    stop_deadline=time.monotonic()+3.0
+    while running.exists() and not stopped.exists() and time.monotonic()<stop_deadline:
+        time.sleep(0.05)
+    if running.exists():
+        (RUNTIME/"splash-stop").touch()
+    stopped.unlink(missing_ok=True)
+
+
 def main():
     global PROCESS
-    files=list_files()
-    if not files:
-        print(f"No video files found under {EPISODES}",file=sys.stderr)
-        return 1
+    RUNTIME.mkdir(parents=True,exist_ok=True)
     STATE_DIR.mkdir(parents=True,exist_ok=True)
+    files=list_files()
     write_catalog(files)
+    no_signal=RUNTIME/"no-signal"
+    signal_child=None
+    if not files:
+        no_signal.touch()
+        time.sleep(0.2)
+        if not (RUNTIME/"splash-running").exists():
+            try: signal_child=subprocess.Popen(["/usr/local/bin/episode-player-splash"])
+            except OSError: signal_child=None
+        print(f"No videos found under {EPISODES}; showing NO SIGNAL until videos are added.",flush=True)
+        signal.signal(signal.SIGTERM,stop_handler)
+        signal.signal(signal.SIGINT,stop_handler)
+        while not STOPPING:
+            time.sleep(5)
+            files=list_files()
+            write_catalog(files)
+            if files:
+                no_signal.unlink(missing_ok=True)
+                break
+        if not files:
+            no_signal.unlink(missing_ok=True)
+            if signal_child and signal_child.poll() is None:
+                signal_child.terminate()
+            return 0
+    no_signal.unlink(missing_ok=True)
     saved=read_state()
     mode=read_mode(saved)
     write_mode(mode)
@@ -152,26 +218,26 @@ def main():
     buttons=[]
     sidebars=None
     try:
-        from gpiozero import Button
-        for action,pin in button_map().items():
-            button=Button(pin,pull_up=True,bounce_time=.15)
-            button.when_pressed=lambda message=MESSAGES[action]:send(message)
-            buttons.append(button)
-    except Exception as exc:
-        print(f"GPIO buttons unavailable; keyboard controls remain active: {exc}",file=sys.stderr)
-        for button in buttons: button.close()
-        buttons=[]
-    try:
         SOCKET.unlink(missing_ok=True)
-        args=["/usr/bin/mpv","--no-config","--fullscreen","--no-osc",
+        args=["/usr/bin/mpv","--no-config","--really-quiet","--fullscreen","--no-osc",
               "--loop-playlist=inf","--hwdec=no","--pause=yes","--vo=gpu","--gpu-context=drm",
               "--no-input-default-bindings","--no-input-builtin-bindings",
               "--osd-level=0","--no-osd-bar","--osd-on-seek=no","--osd-playing-msg=","--osd-align-x=center",
               "--input-terminal=yes",f"--playlist-start={start_index}",
               f"--input-ipc-server={SOCKET}",f"--script={LUA}",f"--input-conf={INPUT}",
               "--",*map(str,playlist)]
-        print(f"Playing {len(playlist)} videos from {EPISODES}; scope={scope}; random={mode}",flush=True)
         PROCESS=subprocess.Popen(args)
+        handoff_boot_splash()
+        try:
+            from gpiozero import Button
+            for action,pin in button_map().items():
+                button=Button(pin,pull_up=True,bounce_time=.15)
+                button.when_pressed=lambda message=MESSAGES[action]:send(message)
+                buttons.append(button)
+        except Exception as exc:
+            print(f"GPIO buttons unavailable; keyboard controls remain active: {exc}",file=sys.stderr)
+            for button in buttons: button.close()
+            buttons=[]
         sidebars=SidebarManager(SOCKET,RUNTIME,load_config)
         READY_MARKER.write_text("ready\n")
         signal.signal(signal.SIGTERM,stop_handler)

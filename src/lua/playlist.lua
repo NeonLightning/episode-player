@@ -7,6 +7,7 @@ local scope_path=home.."/.local/state/episode-player/scope"
 local catalog_path="/run/episode-player/catalog.json"
 local message_path="/run/episode-player/sidebar-message.json"
 local browser_path="/run/episode-player/browser.json"
+local help_path="/run/episode-player/hotkey-help.json"
 local function read_file(path)
     local f=io.open(path,"r")
     if not f then return nil end
@@ -301,26 +302,41 @@ local function browser_left()
     else browser_play("folder") end
     return true
 end
+local function write_hotkey_state(payload)
+    local tmp=help_path..".tmp"
+    local f=io.open(tmp,"w")
+    if not f then return end
+    f:write(utils.format_json(payload)); f:close(); os.rename(tmp,help_path)
+end
 local function show_hotkeys()
-    local config=read_file("/boot/episode-player/config.txt") or ""
+    local config=read_file("/boot/firmware/episode-player/config.txt") or ""
     local defaults={random="6",next="26",prev="5",playpause="19",newshow="21",allshows="20",folderpicker="16"}
     local function pin(action)
         local value=config:match("^"..action.."=(%d+)") or config:match("\n"..action.."=(%d+)")
         return value or defaults[action]
     end
-    local lines={
-        "EPISODE PLAYER HOTKEYS",
-        "UP / BCM "..pin("random").."   Random mode",
-        "RIGHT / BCM "..pin("next").."   Next video",
-        "LEFT / BCM "..pin("prev").."   Previous video",
-        "DOWN / BCM "..pin("playpause").."   Pause / play",
-        "N / BCM "..pin("newshow").."   Next show folder",
-        "A / BCM "..pin("allshows").."   All / current-folder scope",
-        "ESC / BCM "..pin("folderpicker").."   Folder browser",
-        "?   Show this list",
-    }
-    display_message(table.concat(lines,"\n"),12)
+    display_message("",1)
+    write_hotkey_state({
+        visible=true,
+        bindings={
+            {key="UP",gpio=pin("random"),action="Random mode"},
+            {key="RIGHT",gpio=pin("next"),action="Next video"},
+            {key="LEFT",gpio=pin("prev"),action="Previous video"},
+            {key="DOWN",gpio=pin("playpause"),action="Pause / play"},
+            {key="N",gpio=pin("newshow"),action="Next show folder"},
+            {key="A",gpio=pin("allshows"),action="All / current-folder scope"},
+            {key="ESC",gpio=pin("folderpicker"),action="Folder browser"},
+        },
+    })
 end
+local function hide_hotkeys()
+    write_hotkey_state({visible=false})
+end
+local function toggle_hotkeys()
+    local old=utils.parse_json(read_file(help_path) or "{}") or {}
+    if old.visible then hide_hotkeys() else show_hotkeys() end
+end
+
 mp.register_event("file-loaded",function()
     local current=mp.get_property("path")
     if first_file then
@@ -415,7 +431,8 @@ end)
 mp.register_script_message("newshow",newshow)
 mp.register_script_message("allshows",allshows)
 mp.register_script_message("folder-picker",browser_open_picker)
-mp.register_script_message("hotkey-help",show_hotkeys)
+mp.register_script_message("hotkey-help",toggle_hotkeys)
+mp.add_forced_key_binding("h", "toggle-hotkeys", toggle_hotkeys)
 mp.register_script_message("catalog-updated",function()
     catalog=read_catalog()
     if browser_open then

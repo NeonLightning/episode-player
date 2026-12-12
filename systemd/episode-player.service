@@ -1,17 +1,18 @@
 [Unit]
 Description=Fullscreen episodes player
-After=systemd-user-sessions.service getty@tty1.service episode-usb-mount-all.service
+After=systemd-user-sessions.service getty@tty1.service episode-usb-mount-all.service episode-player-splash.service
 Wants=episode-usb-mount-all.service
 Conflicts=getty@tty1.service
 [Service]
 Type=simple
 User=@PLAYER_USER@
 Group=@PLAYER_GROUP@
-SupplementaryGroups=video render input gpio audio episode-player
+SupplementaryGroups=video render input gpio audio
 WorkingDirectory=@PLAYER_HOME@
 EnvironmentFile=/etc/default/episode-player
 RuntimeDirectory=episode-player
 RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
 ExecStart=/usr/local/bin/episode-player
 Restart=on-failure
 RestartSec=2
@@ -19,8 +20,10 @@ KillMode=mixed
 TimeoutStopSec=10
 TTYPath=/dev/tty1
 StandardInput=tty
+StandardOutput=null
+StandardError=null
 TTYReset=yes
-TTYVHangup=yes
+TTYVHangup=no
 TTYVTDisallocate=yes
 [Install]
 WantedBy=multi-user.target
