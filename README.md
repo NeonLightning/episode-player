@@ -22,6 +22,10 @@ Defaults: hostname `Player`, Linux login `episode` / `playback`, setup Wi-Fi `Ep
 
 The image includes a FAT32 partition mounted at `~/episodes/internal`, which Windows can read and write. FAT32 files must be smaller than 4 GB.
 
+On first boot, Episode Player creates the internal FAT32 partition from the SD card space left after the system image and mounts it at `~/episodes/internal`. The screen shows a preparation message, then confirms that internal storage is ready before playback starts. The Pi may reboot once to reload the new partition table. Use an 8 GB or larger card; the remaining capacity becomes the internal episode drive.
+
+The image is built for Raspberry Pi Zero 2 W. It should also boot on Raspberry Pi 3 B+, which is supported by 64-bit Raspberry Pi OS Trixie ([supported models](https://www.raspberrypi.com/software/operating-systems/)). The custom image has only been validated on Zero 2 W. Other models listed for 64-bit Raspberry Pi OS may boot, but video playback and GPIO accessories have not been verified on them.
+
 ### Install on Raspberry Pi OS Trixie
 
 1. Download the latest `episode-player-*.tar.gz` package from the [releases page](https://github.com/NeonLightning/episode-player/releases).
