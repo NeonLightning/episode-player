@@ -16,10 +16,10 @@ A fullscreen episode player for the Raspberry Pi Zero 2 W, built for Raspberry P
 
 Download an image and write it to a microSD card with [Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html):
 
-- [Original image](https://github.com/NeonLightning/episode-player/releases/latest/download/episode-player-pi-zero2w-original.img.xz)
-- [Internal storage image](https://github.com/NeonLightning/episode-player/releases/latest/download/episode-player-pi-zero2w-internal.img.xz)
+- Original image file: `episode-player-pi-zero2w-original.img.xz`.
+- Internal storage image file: `episode-player-pi-zero2w-internal.img.xz`.
 
-Raspberry Pi Imager accepts compressed `.xz` images. Choose **Use custom** to select the downloaded file.
+These image files are prepared separately from the GitHub source release. Raspberry Pi Imager accepts compressed `.xz` images; choose **Use custom** to select one.
 
 Defaults: hostname `Player`, Linux login `episode` / `playback`, setup Wi-Fi `Episode-Player` / `playback`.
 
@@ -34,7 +34,7 @@ The internal storage image includes a FAT32 partition mounted at `~/episodes/int
    ```
 3. Reboot when the installer finishes.
 
-The installer uses the Linux account that ran `sudo`. It does not replace an existing account password or hostname.
+The installer uses the Linux account that ran `sudo` and sets the hostname to `Player`. It keeps that account's current password unless you set `user_password` in the config.
 
 ## Wi-Fi and WebUI
 
@@ -83,9 +83,9 @@ GPIO numbers use BCM numbering. Sidebar image paths can be absolute or relative 
 | Next show folder | N | 21 |
 | Switch one folder/all folders | A | 20 |
 | Open or close folder browser | Escape | 16 |
-| Open or close hotkey help | h |  |
+| Open or close hotkey help | h | - |
 
-The GPIO defaults match the Waveshare LCD HAT joystick and KEY1KEY3. Buttons connect to ground and use internal pull-ups.
+The GPIO defaults match the Waveshare LCD HAT joystick and KEY1-KEY3. Buttons connect to ground and use internal pull-ups.
 
 ## More details
 
@@ -94,6 +94,17 @@ The GPIO defaults match the Waveshare LCD HAT joystick and KEY1KEY3. Buttons co
 - The folder browser lists folders and video files in two panes. Press Left or Right to play the selected folder or video.
 - The library refreshes as files change. New files are opened after their last write is at least three seconds old. If the library becomes empty, the player returns to the static NO SIGNAL screen.
 - The sidebar setting applies to 4:3 video on a widescreen display. Static runs at 15 fps; a color or image can also be used.
+
+### Sidebar image checklist
+
+- Put the image beside the config or in a subfolder of `episode-player` on the SD card. For example, on Windows save it as `BOOT:\episode-player\images\bars.png`.
+- Set `sidebars=images/bars.png` in `episode-player/config.txt`. Relative paths start from `/boot/firmware/episode-player/` on Linux. An absolute path such as `/boot/firmware/episode-player/images/bars.png` also works. Use forward slashes in the setting.
+- Use PNG or JPEG for best compatibility. BMP, GIF, TIFF, and WebP may also work when supported by the installed Pillow build. For GIF, only the first frame is shown; SVG is not supported.
+- Use the same aspect ratio as the TV. For a 16:9 1080p screen, 1920x1080 is a good target; 1280x720 also works. The player scales and center-crops the image to the screen, so dimensions do not have to match exactly.
+- Keep the file a few megabytes or less for smoother loading on the Pi Zero 2 W. There is no fixed file-size setting. Only the left and right strips show in the 4:3 bars; the video covers the center.
+
+### Playback and storage
+
 - The boot splash generates TV static directly on the framebuffer. It uses no audio or media player. The same screen displays NO SIGNAL while waiting for videos.
 - USB drives mount under `~/episodes/usb`. The internal image adds `~/episodes/internal`; other filesystems are mounted when the Pi's kernel supports them.
 
