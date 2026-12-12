@@ -22,12 +22,35 @@ DEFAULT_BUTTONS={"playpause":19,"next":26,"prev":5,"random":6,"newshow":21,"alls
 MESSAGES={"playpause":"toggle-pause","next":"next","prev":"previous","random":"toggle-random","newshow":"newshow","allshows":"allshows","folderpicker":"folder-picker"}
 PROCESS=None
 STOPPING=False
+FILE_SETTLE_SECONDS=3
+FILE_STABLE_SECONDS=5
+FILE_SAMPLES={}
 
 def list_files():
-    return sorted(
-        (p.resolve() for p in EPISODES.rglob("*") if p.is_file() and p.suffix.lower() in EXTENSIONS),
-        key=lambda p:(p.name.casefold(),str(p.relative_to(EPISODES)).casefold())
-    )
+    now=time.monotonic()
+    wall=time.time()
+    current={}
+    files=[]
+    for path in EPISODES.rglob("*"):
+        try:
+            if path.suffix.lower() not in EXTENSIONS or not path.is_file():
+                continue
+            info=path.stat()
+        except OSError:
+            continue
+        signature=(info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+        previous=FILE_SAMPLES.get(path)
+        stable_since=previous[1] if previous and previous[0]==signature else now
+        current[path]=(signature,stable_since)
+        last_change=max(info.st_mtime,info.st_ctime)
+        if info.st_size<=0 or wall-last_change<FILE_SETTLE_SECONDS:
+            continue
+        if now-stable_since<FILE_STABLE_SECONDS:
+            continue
+        files.append(path.resolve())
+    FILE_SAMPLES.clear()
+    FILE_SAMPLES.update(current)
+    return sorted(files,key=lambda p:(p.name.casefold(),str(p.relative_to(EPISODES)).casefold()))
 
 def write_catalog(files):
     temp=CATALOG.with_suffix(".tmp")
