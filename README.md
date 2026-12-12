@@ -14,16 +14,13 @@ A fullscreen episode player for the Raspberry Pi Zero 2 W, built for Raspberry P
 
 ### Use a prebuilt image
 
-Download an image and write it to a microSD card with [Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html):
+Download the [Episode Player image](https://github.com/NeonLightning/episode-player/releases/latest/download/episode-player.img.xz) and write it to a microSD card with [Raspberry Pi Imager](https://www.raspberrypi.com/documentation/computers/imager.html).
 
-- Original image file: `episode-player-pi-zero2w-original.img.xz`.
-- Internal storage image file: `episode-player-pi-zero2w-internal.img.xz`.
-
-These image files are prepared separately from the GitHub source release. Raspberry Pi Imager accepts compressed `.xz` images; choose **Use custom** to select one.
+Raspberry Pi Imager accepts compressed .xz images; choose **Use custom** to select the downloaded file.
 
 Defaults: hostname `Player`, Linux login `episode` / `playback`, setup Wi-Fi `Episode-Player` / `playback`.
 
-The internal storage image includes a FAT32 partition mounted at `~/episodes/internal`, which Windows can read and write. FAT32 files must be smaller than 4 GB.
+The image includes a FAT32 partition mounted at `~/episodes/internal`, which Windows can read and write. FAT32 files must be smaller than 4 GB.
 
 ### Install on Raspberry Pi OS Trixie
 
