@@ -1,0 +1,13 @@
+[Unit]
+Description=Configure the Episode Player account from boot settings
+After=local-fs.target
+Before=episode-player-splash.service episode-player.service episode-player-internal-setup.service multi-user.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/default/episode-player
+ExecStart=/usr/local/sbin/episode-player-firstboot-user
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

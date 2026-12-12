@@ -1,6 +1,6 @@
 [Unit]
 Description=Fullscreen episodes player
-After=systemd-user-sessions.service getty@tty1.service episode-usb-mount-all.service episode-player-splash.service
+After=systemd-user-sessions.service getty@tty1.service episode-usb-mount-all.service episode-player-firstboot-user.service episode-player-splash.service
 Wants=episode-usb-mount-all.service
 Conflicts=getty@tty1.service
 [Service]

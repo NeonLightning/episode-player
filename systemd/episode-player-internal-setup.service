@@ -1,0 +1,14 @@
+[Unit]
+Description=Create the FAT32 internal episodes partition on first boot
+ConditionPathExists=/etc/episode-player-internal-setup.once
+After=systemd-remount-fs.service episode-player-firstboot-user.service
+Before=episode-player-splash.service multi-user.target episode-player.service
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/episode-player-internal-setup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

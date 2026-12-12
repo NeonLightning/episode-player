@@ -36,7 +36,7 @@ def main():
     fs_uuid=info.get("ID_FS_UUID","")
     identifier=fs_uuid if re.fullmatch(r"[A-Za-z0-9._-]+",fs_uuid or "") else "dev-"+name
     fs_type=info.get("ID_FS_TYPE","")
-    if not fs_type:
+    if not fs_type or not re.fullmatch(r"[A-Za-z0-9_-]+",fs_type):
         return 0
     label=info.get("ID_FS_LABEL","USB")
     slug=re.sub(r"[^A-Za-z0-9._-]+","_",label).strip("._-")[:40] or "USB"

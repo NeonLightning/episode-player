@@ -1,6 +1,6 @@
 [Unit]
 Description=Episode Player generated TV static splash
-After=systemd-udev-trigger.service
+After=systemd-udev-trigger.service episode-player-firstboot-user.service
 Before=episode-player.service
 
 [Service]

@@ -84,7 +84,7 @@ fi
 echo
 echo "[1/5] Installing required playback and GPIO packages..."
 apt-get update
-apt-get install -y --no-install-recommends mpv python3-gpiozero python3-lgpio python3-pil network-manager
+apt-get install -y --no-install-recommends mpv python3-gpiozero python3-lgpio python3-pil network-manager dnsmasq-base python3-waitress
 echo "[2/5] Preparing the boot splash..."
 if command -v gcc >/dev/null 2>&1; then
     gcc -O2 -std=c11 -Wall -Wextra -D_DEFAULT_SOURCE \
@@ -104,11 +104,12 @@ fi
 echo "[3/5] Installing Episode Player files..."
 install -d -m 755 "$PY_LIB" /usr/local/bin /usr/local/sbin /etc/episode-player
 install -m 755 "$REPO_DIR/src/bin/episode-player" /usr/local/bin/episode-player
-for program in episode-boot-wifi episode-usb-mount episode-usb-mount-all episode-usb-unmount; do
+for program in episode-boot-wifi episode-usb-mount episode-usb-mount-all episode-usb-unmount episode-player-firstboot-user episode-player-network episode-player-network-monitor; do
     install -m 755 "$REPO_DIR/src/sbin/$program" "/usr/local/sbin/$program"
 done
 install -m 644 "$REPO_DIR/src/python/episode_player_config.py" "$PY_LIB/episode_player_config.py"
 install -m 644 "$REPO_DIR/src/python/episode_player_sidebars.py" "$PY_LIB/episode_player_sidebars.py"
+install -m 644 "$REPO_DIR/src/python/episode_player_web.py" "$PY_LIB/episode_player_web.py"
 
 install -d -o "$PLAYER_UID" -g "$PLAYER_GID" -m 755 "$PLAYER_HOME/episodes" "$PLAYER_HOME/.config/episode-player" "$PLAYER_HOME/.local/state/episode-player"
 install -o "$PLAYER_UID" -g "$PLAYER_GID" -m 644 "$REPO_DIR/src/lua/playlist.lua" "$PLAYER_HOME/.config/episode-player/playlist.lua"
@@ -145,6 +146,38 @@ install -d -m 755 /boot/firmware/episode-player
 if [ ! -e /boot/firmware/episode-player/config.txt ]; then
     cp "$REPO_DIR/config.example.txt" /boot/firmware/episode-player/config.txt
 fi
+python3 - <<'PYCONFIG'
+from pathlib import Path
+path = Path("/boot/firmware/episode-player/config.txt")
+text = path.read_text()
+if not any(line.strip().startswith("username=") for line in text.splitlines()):
+    text += '\n# First-boot Linux account. Leave username blank to keep the installed account.\nusername=""\n'
+if not any(line.strip().startswith("user_password=") for line in text.splitlines()):
+    text += '# Optional first-boot password; cleared from this file after it is applied.\nuser_password=""\n'
+if not any(line.strip().startswith("ap_ssid=") for line in text.splitlines()):
+    text += '\n# Fallback setup AP defaults.\nap_ssid="Episode-Player"\nap_pass="playback"\n'
+if not any(line.strip().startswith("display_ip=") for line in text.splitlines()):
+    text += chr(10) + '# Show the current LAN or setup access point IP on the screen.' + chr(10) + 'display_ip="false"' + chr(10)
+path.write_text(text)
+PYCONFIG
+hostnamectl set-hostname Player
+python3 - <<'PYHOST'
+from pathlib import Path
+path=Path("/etc/hosts")
+lines=path.read_text().splitlines()
+updated=[]
+found=False
+for line in lines:
+    parts=line.split()
+    if parts and parts[0]=="127.0.1.1":
+        updated.append("127.0.1.1\tPlayer")
+        found=True
+    else:
+        updated.append(line)
+if not found:
+    updated.append("127.0.1.1\tPlayer")
+path.write_text("\n".join(updated)+"\n")
+PYHOST
 if [ ! -e /boot/episode-player ]; then
     ln -s firmware/episode-player /boot/episode-player
 fi
@@ -152,6 +185,15 @@ fi
 install -m 644 "$REPO_DIR/systemd/episode-player.service" /tmp/episode-player.service.in
 sed -e "s|@PLAYER_USER@|$PLAYER_USER|g" -e "s|@PLAYER_GROUP@|$PLAYER_GROUP|g" -e "s|@PLAYER_HOME@|$PLAYER_HOME|g" /tmp/episode-player.service.in > /etc/systemd/system/episode-player.service
 rm -f /tmp/episode-player.service.in
+install -m 644 "$REPO_DIR/systemd/episode-player-firstboot-user.service" /etc/systemd/system/episode-player-firstboot-user.service
+install -m 644 "$REPO_DIR/systemd/episode-player-network-fallback.service" /etc/systemd/system/episode-player-network-fallback.service
+install -m 644 "$REPO_DIR/systemd/episode-player-web.service" /tmp/episode-player-web.service.in
+sed -e "s|@PLAYER_USER@|$PLAYER_USER|g" -e "s|@PLAYER_GROUP@|$PLAYER_GROUP|g" /tmp/episode-player-web.service.in > /etc/systemd/system/episode-player-web.service
+rm -f /tmp/episode-player-web.service.in
+printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/episode-player-network ""\n' "$PLAYER_USER" > /etc/sudoers.d/episode-player-network
+chmod 440 /etc/sudoers.d/episode-player-network
+visudo -cf /etc/sudoers.d/episode-player-network
+if [ ! -e /etc/episode-player-firstboot-user.once ]; then printf 'pending\n' > /etc/episode-player-firstboot-user.once; fi
 install -m 644 "$REPO_DIR/systemd/episode-player-splash.service" /tmp/episode-player-splash.service.in
 sed -e "s|@PLAYER_USER@|$PLAYER_USER|g" -e "s|@PLAYER_GROUP@|$PLAYER_GROUP|g" -e "s|@PLAYER_HOME@|$PLAYER_HOME|g" /tmp/episode-player-splash.service.in > /etc/systemd/system/episode-player-splash.service
 rm -f /tmp/episode-player-splash.service.in
@@ -160,7 +202,7 @@ install -m 644 "$REPO_DIR/systemd/episode-usb-mount-all.service" /etc/systemd/sy
 install -m 644 "$REPO_DIR/systemd/episode-usb-mount@.service" /etc/systemd/system/episode-usb-mount@.service
 install -m 644 "$REPO_DIR/udev/99-episode-usb.rules" /etc/udev/rules.d/99-episode-usb.rules
 usermod -aG video,render,input,gpio,audio "$PLAYER_USER"
-printf 'EPISODE_PLAYER_HOME=%s\n' "$PLAYER_HOME" > /etc/default/episode-player
+printf 'EPISODE_PLAYER_USER=%s\nEPISODE_PLAYER_GROUP=%s\nEPISODE_PLAYER_HOME=%s\n' "$PLAYER_USER" "$PLAYER_GROUP" "$PLAYER_HOME" > /etc/default/episode-player
 chmod 644 /etc/default/episode-player
 rm -f /etc/sudoers.d/episode-player-reboot
 # Keep firmware and kernel status text off the HDMI console.
@@ -192,9 +234,11 @@ PYBOOT
 echo "[5/5] Starting Episode Player..."
 udevadm control --reload
 systemctl daemon-reload
-systemctl enable episode-boot-wifi.service episode-player-splash.service episode-player.service
+systemctl enable episode-boot-wifi.service episode-player-firstboot-user.service episode-player-network-fallback.service episode-player-web.service episode-player-splash.service episode-player.service
 systemctl restart episode-boot-wifi.service
 systemctl restart episode-player.service
+systemctl restart episode-player-network-fallback.service
+systemctl restart episode-player-web.service
 
 echo
 echo "Episode Player is installed for $PLAYER_USER."

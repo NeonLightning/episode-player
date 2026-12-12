@@ -1,0 +1,18 @@
+[Unit]
+Description=Episode Player local web settings
+After=network.target
+
+[Service]
+Type=simple
+User=@PLAYER_USER@
+Group=@PLAYER_GROUP@
+EnvironmentFile=/etc/default/episode-player
+ExecStart=/usr/bin/python3 -m episode_player_web
+Restart=on-failure
+RestartSec=2
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=3
+
+[Install]
+WantedBy=multi-user.target

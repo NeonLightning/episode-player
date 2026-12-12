@@ -1,0 +1,60 @@
+#!/bin/bash
+set -u
+AP_ID=episode-player-setup-ap
+AP_WAIT=30
+DISCONNECTED_SINCE=0
+AP_ANNOUNCED=0
+AP_SEEN=0
+LAST_CONNECTION=
+LAST_DISPLAY_IP=
+
+/usr/local/sbin/episode-player-network ensure || exit 1
+
+while :; do
+    if [[ -e /run/episode-player/network-applying ]]; then
+        sleep 5
+        continue
+    fi
+    state="$(/usr/bin/nmcli -g GENERAL.STATE device show wlan0 2>/dev/null || true)"
+    connection="$(/usr/bin/nmcli -g GENERAL.CONNECTION device show wlan0 2>/dev/null || true)"
+    display_ip="$(/usr/bin/awk -F= '$1 ~ /^[[:space:]]*display_ip[[:space:]]*$/ {v=$2; gsub(/[" \t\r]/,"",v); print tolower(v); exit}' /boot/episode-player/config.txt 2>/dev/null || true)"
+    if [[ "$state" == 100* && "$connection" == "episode-player-boot-wifi" ]]; then
+        DISCONNECTED_SINCE=0
+        if [[ "$LAST_CONNECTION" != "$connection" || "$LAST_DISPLAY_IP" != "$display_ip" ]]; then
+            /usr/local/sbin/episode-player-network notify || true
+        fi
+        AP_ANNOUNCED=0
+    elif [[ "$connection" == "$AP_ID" ]]; then
+        AP_SEEN=1
+        DISCONNECTED_SINCE=0
+        if (( ! AP_ANNOUNCED )) || [[ "$LAST_DISPLAY_IP" != "$display_ip" ]]; then
+            /usr/local/sbin/episode-player-network notify || true
+            AP_ANNOUNCED=1
+        fi
+    else
+        if [[ "$LAST_CONNECTION" == "$AP_ID" || "$LAST_CONNECTION" == "episode-player-boot-wifi" ]]; then
+            /usr/local/sbin/episode-player-network clear || true
+            AP_ANNOUNCED=0
+        fi
+        now="$(/usr/bin/date +%s)"
+        if (( DISCONNECTED_SINCE == 0 )); then DISCONNECTED_SINCE="$now"; fi
+        retry_wait="$AP_WAIT"
+        if (( AP_SEEN )); then retry_wait=5; fi
+        if (( now - DISCONNECTED_SINCE >= retry_wait )); then
+            /usr/bin/nmcli --wait 10 connection up id "$AP_ID" ifname wlan0 >/dev/null 2>&1 || true
+            sleep 2
+            state="$(/usr/bin/nmcli -g GENERAL.STATE device show wlan0 2>/dev/null || true)"
+            connection="$(/usr/bin/nmcli -g GENERAL.CONNECTION device show wlan0 2>/dev/null || true)"
+            if [[ "$state" == 100* && "$connection" == "$AP_ID" ]]; then
+                    /usr/local/sbin/episode-player-network notify || true
+                AP_ANNOUNCED=1
+                DISCONNECTED_SINCE=0
+            else
+                DISCONNECTED_SINCE=$((now-retry_wait+2))
+            fi
+        fi
+    fi
+    LAST_CONNECTION="$connection"
+    LAST_DISPLAY_IP="$display_ip"
+    sleep 10
+done

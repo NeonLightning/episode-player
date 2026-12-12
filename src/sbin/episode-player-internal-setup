@@ -1,0 +1,51 @@
+#!/bin/bash
+set -euo pipefail
+source /etc/default/episode-player
+disk=/dev/mmcblk0
+rootpart=/dev/mmcblk0p2
+datapart=/dev/mmcblk0p3
+mountpoint="$EPISODE_PLAYER_HOME/episodes/internal"
+marker=/etc/episode-player-internal-setup.once
+
+if [[ -w /dev/tty1 ]]; then
+    printf '\033[2J\033[HPreparing FAT32 internal episode storage...\nPlease wait.\n' > /dev/tty1
+fi
+if [[ ! -b "$disk" || ! -b "$rootpart" ]]; then
+    echo "Expected Raspberry Pi SD device $rootpart was not found" >&2
+    exit 1
+fi
+disk_sectors="$(/usr/sbin/blockdev --getsz "$disk")"
+root_start="$(cat /sys/class/block/mmcblk0p2/start)"
+root_sectors="$(/usr/sbin/blockdev --getsz "$rootpart")"
+next_sector=$((root_start + root_sectors))
+data_start=$(((next_sector + 8191) / 8192 * 8192))
+data_sectors=$((disk_sectors - data_start))
+if (( data_sectors <= 32768 )); then
+    echo "SD card has no usable space for internal episode storage" >&2
+    exit 1
+fi
+if [[ ! -b "$datapart" ]]; then
+    printf 'start=%s, size=%s, type=c\n' "$data_start" "$data_sectors" |
+        /usr/sbin/sfdisk --append --no-reread --force "$disk"
+    /usr/sbin/partprobe "$disk" || true
+    /usr/bin/udevadm settle || true
+fi
+if [[ ! -b "$datapart" ]]; then
+    sync
+    /usr/bin/systemctl reboot
+    exit 0
+fi
+/usr/bin/mkdir -p "$mountpoint"
+fstype="$(/usr/sbin/blkid -s TYPE -o value "$datapart" 2>/dev/null || true)"
+if [[ "$fstype" != vfat ]]; then
+    /sbin/mkfs.fat -F 32 -n EPISODES "$datapart"
+fi
+if ! /usr/bin/mountpoint -q "$mountpoint"; then
+    /usr/bin/mount "$mountpoint"
+fi
+/usr/bin/mountpoint -q "$mountpoint"
+if [[ -w /dev/tty1 ]]; then
+    printf '\033[2J\033[HInternal FAT32 episode storage is ready.\nStarting Episode Player...\n' > /dev/tty1
+fi
+/bin/rm -f "$marker"
+/usr/bin/systemctl disable episode-player-internal-setup.service || true

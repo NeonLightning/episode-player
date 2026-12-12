@@ -1,0 +1,249 @@
+#!/usr/bin/python3
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from episode_player_config import CONFIG, load_config
+
+PROFILE=Path("/etc/NetworkManager/system-connections/episode-player-setup-ap.nmconnection")
+WIFI_SCRIPT="/usr/local/sbin/episode-boot-wifi"
+AP_ID="episode-player-setup-ap"
+CLIENT_UUID="1b10e8c4-30a2-55a3-9b07-2cd506df4ba9"
+CLIENT_ID="episode-player-boot-wifi"
+AP_ADDRESS="192.168.50.1"
+RUNTIME=Path("/run/episode-player")
+MESSAGE=RUNTIME/"sidebar-message.json"
+APPLYING=RUNTIME/"network-applying"
+
+def run(args,timeout=20):
+    return subprocess.run(args,capture_output=True,text=True,timeout=timeout)
+
+OTHER_WIFI_DISABLED=True
+
+def write_config(updates):
+    lines=CONFIG.read_text(encoding="utf-8-sig").splitlines()
+    seen=set(); output=[]
+    for line in lines:
+        stripped=line.strip()
+        key=stripped.split("=",1)[0].strip().lower() if "=" in stripped and not stripped.startswith(("#",";")) else ""
+        if key in updates:
+            output.append(f'{key}="{updates[key]}"'); seen.add(key)
+        else:
+            output.append(line)
+    for key,value in updates.items():
+        if key not in seen: output.append(f'{key}="{value}"')
+    fd,name=tempfile.mkstemp(prefix=".episode-player-config-",dir=str(CONFIG.parent))
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8",newline="\n") as out:
+            out.write("\n".join(output)+"\n"); out.flush(); os.fsync(out.fileno())
+        os.replace(name,CONFIG)
+    finally:
+        try: os.unlink(name)
+        except FileNotFoundError: pass
+
+def keyfile(value):
+    value=value.replace("\\","\\\\")
+    if value.startswith(" "): value="\\s"+value[1:]
+    if value.endswith(" "): value=value[:-1]+"\\s"
+    return value
+
+def ensure_ap_values():
+    values=load_config()
+    updates={}
+    ssid=values.get("ap_ssid","").strip()
+    password=values.get("ap_pass","")
+    if not ssid or len(ssid.encode("utf-8"))>32 or any(c in ssid for c in ('"',"\\","\n","\r")):
+        ssid="Episode-Player"
+        updates["ap_ssid"]=ssid
+    if not (8<=len(password)<=63) or any(c in password for c in ('"',"\\","\n","\r")):
+        password="playback"
+        updates["ap_pass"]=password
+    if updates: write_config(updates)
+    return ssid,password
+
+def write_ap_profile(ssid,password):
+    machine=Path("/etc/machine-id").read_text().strip()
+    ident=str(uuid.uuid5(uuid.NAMESPACE_DNS,"episode-player-setup-"+machine))
+    data=(
+        "[connection]\n"
+        "id=episode-player-setup-ap\n"
+        f"uuid={ident}\n"
+        "type=wifi\n"
+        "interface-name=wlan0\n"
+        "autoconnect=false\n\n"
+        "[wifi]\n"
+        "mode=ap\n"
+        "band=bg\n"
+        "channel=6\n"
+        f"ssid={keyfile(ssid)}\n\n"
+        "[wifi-security]\n"
+        "key-mgmt=wpa-psk\n"
+        f"psk={password}\n\n"
+        "[ipv4]\n"
+        "method=shared\n"
+        f"address1={AP_ADDRESS}/24\n\n"
+        "[ipv6]\n"
+        "method=disabled\n"
+    )
+    PROFILE.parent.mkdir(parents=True,exist_ok=True)
+    fd,name=tempfile.mkstemp(prefix=".episode-player-ap-",dir=str(PROFILE.parent))
+    try:
+        os.fchmod(fd,0o600)
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            out.write(data); out.flush(); os.fsync(out.fileno())
+        os.replace(name,PROFILE); os.chown(PROFILE,0,0); os.chmod(PROFILE,0o600)
+    finally:
+        try: os.unlink(name)
+        except FileNotFoundError: pass
+
+def write_notice(text):
+    RUNTIME.mkdir(parents=True,exist_ok=True)
+    payload={"text":text,"expires":time.time()+86400}
+    fd,name=tempfile.mkstemp(prefix=".episode-player-notice-",dir=str(RUNTIME))
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as out:
+            json.dump(payload,out,separators=(",",":")); out.flush(); os.fsync(out.fileno())
+        os.chmod(name,0o644)
+        os.replace(name,MESSAGE)
+    finally:
+        try: os.unlink(name)
+        except FileNotFoundError: pass
+
+def display_ip_enabled(values=None):
+    values=values or load_config()
+    return values.get("display_ip","false").strip().lower() in ("true","yes","1","on")
+
+def notice(ssid,password):
+    text=f"Wi-Fi setup AP: {ssid} | password: {password}"
+    if display_ip_enabled():
+        text+=f" | IP: {AP_ADDRESS} | Web UI: http://{AP_ADDRESS}:8080"
+    else:
+        text+=" | Connect to this network to configure Episode Player"
+    write_notice(text)
+
+def notice_client():
+    if not display_ip_enabled():
+        clear_notice()
+        return
+    result=run(["ip","-4","-o","addr","show","dev","wlan0","scope","global"])
+    address=""
+    if result.returncode==0:
+        for line in result.stdout.splitlines():
+            fields=line.split()
+            if "inet" in fields:
+                address=fields[fields.index("inet")+1].split("/",1)[0]
+                break
+    if address:
+        write_notice(f"Episode Player LAN IP: {address} | Web UI: http://{address}:8080")
+
+def clear_notice():
+    try:
+        value=json.loads(MESSAGE.read_text(encoding="utf-8"))
+        text=str(value.get("text",""))
+        if text.startswith(("Wi-Fi setup AP:","Episode Player LAN IP:")):
+            MESSAGE.unlink(missing_ok=True)
+    except (OSError,ValueError,AttributeError):
+        pass
+
+def disable_other_wifi_autoconnect():
+    global OTHER_WIFI_DISABLED
+    device=run(["nmcli","device","set","wlan0","autoconnect","no"])
+    profiles=run(["nmcli","-t","-f","UUID,TYPE,AUTOCONNECT","connection","show"])
+    if profiles.returncode:
+        OTHER_WIFI_DISABLED=False
+        return device.returncode==0
+    ok=True
+    for line in profiles.stdout.splitlines():
+        fields=line.split(":")
+        if len(fields)<3:
+            continue
+        profile_uuid,profile_type,autoconnect=fields[:3]
+        if profile_type in ("802-11-wireless","wifi") and profile_uuid!=CLIENT_UUID and autoconnect=="yes":
+            result=run(["nmcli","connection","modify","uuid",profile_uuid,"connection.autoconnect","no"])
+            if result.returncode:
+                ok=False
+    OTHER_WIFI_DISABLED=ok
+    return device.returncode==0 or ok
+
+def refresh_client_profile():
+    subprocess.run([WIFI_SCRIPT],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=False)
+    if run(["nmcli","connection","reload"]).returncode:
+        return False
+    return disable_other_wifi_autoconnect()
+
+def connect_config_or_start_ap(ssid,password):
+    values=load_config()
+    if values.get("ssid") and values.get("pass"):
+        active=run(["nmcli","-g","GENERAL.CONNECTION","device","show","wlan0"])
+        active_id=active.stdout.strip() if active.returncode==0 else ""
+        if active_id not in ("","--"):
+            run(["nmcli","--wait","10","connection","down","id",active_id],timeout=15)
+        run(["nmcli","connection","modify","uuid",CLIENT_UUID,"connection.autoconnect","yes"])
+        client=run(["nmcli","--wait","30","connection","up","id",CLIENT_ID,"ifname","wlan0"],timeout=35)
+        if client.returncode==0:
+            if OTHER_WIFI_DISABLED:
+                run(["nmcli","device","set","wlan0","autoconnect","yes"])
+            clear_notice()
+            print("client-connected")
+            return 0
+        run(["nmcli","connection","modify","uuid",CLIENT_UUID,"connection.autoconnect","no"])
+        run(["nmcli","device","set","wlan0","autoconnect","no"])
+    result=activate_ap(ssid,password)
+    if result==0:
+        print("fallback-ap")
+    return result
+
+def ensure():
+    ssid,password=ensure_ap_values()
+    write_ap_profile(ssid,password)
+    if not refresh_client_profile():
+        print("Could not refresh saved Wi-Fi profiles; starting the Episode Player setup AP.",file=sys.stderr)
+        return activate_ap(ssid,password)
+    return connect_config_or_start_ap(ssid,password)
+
+def activate_ap(ssid,password):
+    result=run(["nmcli","--wait","15","connection","up","id",AP_ID,"ifname","wlan0"],timeout=20)
+    if result.returncode:
+        print("Could not activate the Episode Player setup access point: "+(result.stderr or result.stdout).strip(),file=sys.stderr)
+        return 1
+    notice(ssid,password)
+    return 0
+
+def apply():
+    RUNTIME.mkdir(parents=True,exist_ok=True)
+    APPLYING.touch()
+    try:
+        ssid,password=ensure_ap_values()
+        write_ap_profile(ssid,password)
+        if not refresh_client_profile():
+            print("Could not refresh NetworkManager profiles.",file=sys.stderr)
+            return activate_ap(ssid,password)
+        return connect_config_or_start_ap(ssid,password)
+    finally:
+        APPLYING.unlink(missing_ok=True)
+
+def main():
+    if len(sys.argv)>2: return 2
+    mode=sys.argv[1] if len(sys.argv)==2 else "apply"
+    if mode=="ensure": return ensure()
+    if mode=="apply": return apply()
+    if mode=="notify":
+        connection=run(["nmcli","-g","GENERAL.CONNECTION","device","show","wlan0"]).stdout.strip()
+        state=run(["nmcli","-g","GENERAL.STATE","device","show","wlan0"]).stdout.strip()
+        if state.startswith("100") and connection==AP_ID:
+            ssid,password=ensure_ap_values(); notice(ssid,password)
+        elif state.startswith("100") and connection==CLIENT_ID:
+            notice_client()
+        else:
+            clear_notice()
+        return 0
+    if mode=="clear":
+        clear_notice(); return 0
+    return 2
+
+if __name__=="__main__":
+    raise SystemExit(main())

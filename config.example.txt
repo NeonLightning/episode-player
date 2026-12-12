@@ -1,9 +1,20 @@
 # Episode Player configuration
 # Linux file path: /boot/episode-player/config.txt
 # Windows: <boot volume>\episode-player\config.txt
-# Leave Wi-Fi blank to keep an existing NetworkManager connection.
+# Episode Player connects only to this network. If it fails, the setup AP starts.
 ssid=""
 pass=""
+display_ip="false"
+
+# Setup access point, started only when the configured client Wi-Fi is unavailable.
+# Defaults are Episode-Player / playback. Blank values are filled with these defaults.
+ap_ssid="Episode-Player"
+ap_pass="playback"
+
+# First-boot Linux account. Leave username blank to keep the installed account.
+username=""
+# Optional first-boot password; cleared from this file after it is applied.
+user_password=""
 
 # BCM GPIO numbers; connect each button to ground.
 playpause=19
@@ -17,7 +28,7 @@ folderpicker=16
 # Browser: Escape / folderpicker button opens the fullscreen two-pane folder and file list.
 # Up/Down browse. In folders, Left plays the folder and Right opens its files.
 # In files, Right plays the selected video and Left returns to folders.
-# Press ? during playback for the keyboard and GPIO hotkey list.
+# Press h during playback to open or close the keyboard and GPIO hotkey list.
 # For 4:3 video on a widescreen display:
 # static: animated TV snow, refreshed at 15 frames per second with a darker gray distribution
 # #RRGGBB: solid color, for example #202020
